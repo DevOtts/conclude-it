@@ -21,7 +21,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { ledgerDir, stageDirActive } from '../../../lib/do-it-paths.mjs';
+import { ledgerDir, stageDirActive, stageNotice } from '../../../lib/do-it-paths.mjs';
 import { CARD_TYPE, OUTCOME_KEY, OKF_STATUS, outcomeOf, frontmatterView, yq, generatedBy, isoNow, upsertIndexBullet, addLogEntry, indexMode, exactNames, defaultIndexMeta } from './ledger.mjs';
 
 class Fail extends Error { constructor(m, code = 1) { super(m); this.exitCode = code; } }
@@ -250,7 +250,8 @@ export function deriveImplementations(root, notices = null, env = process.env) {
   try {
     const st = stageDirActive('build', { kind: 'state', project: root, cwd: root, env });
     const t = fs.readFileSync(path.join(st.dir, 'implementation'), 'utf8');
-    if (st.legacy && notices && !notices.some((n) => n.startsWith('legacy folder'))) notices.push(`legacy folder ${st.dir} in use — run do-it migrate`);
+    const note = stageNotice(st);
+    if (note && notices && !notices.includes(note)) notices.push(note);
     for (const n of parseList(t.trim()) || []) if (names.has(n)) out.add(n);
   } catch { /* absent */ }
   try {

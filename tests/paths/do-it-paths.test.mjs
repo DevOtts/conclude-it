@@ -16,9 +16,9 @@ test('do-it-paths vectors', (t) => {
   if (r.python === 'missing') t.diagnostic('IMPLEMENTED-NOT-VERIFIED: python3 missing');
 });
 
-test('vendored files are byte-identical to the canonical ones (pinned sha256, do-it e83e1c5)', () => {
-  assert.equal(sha(new URL('../../plugins/conclude-it/lib/do-it-paths.mjs', import.meta.url)), 'a3d6e0edf04e7bf5f3725eab5a7571d5c1500c7e75076bc106009320e907446e');
-  assert.equal(sha(new URL('./vectors.json', import.meta.url)), '7eb8da3fbb96d49d1d2ada87bddd0d4e08e3312f6f56f8b4f3f8f02dfc36c1cc');
-  assert.equal(sha(new URL('./vectors-runner.mjs', import.meta.url)), 'b562a851c633dad168c97811689806f873f4213541ef465ae5e5b5f4bdc5d4d2');
-  assert.equal(js.DO_IT_PATHS_VERSION, '1.0.0');
+test('vendored files are byte-identical to the canonical ones (pinned sha256, do-it 12385e2, 1.3.0)', () => {
+  assert.equal(sha(new URL('../../plugins/conclude-it/lib/do-it-paths.mjs', import.meta.url)), '19b59ace87649825bae9c3605b3657008b4973cb9b9d1002fac43427baf6553d');
+  assert.equal(sha(new URL('./vectors.json', import.meta.url)), '1fdbb13a9f0343fb439489475fa866c11998bdeb380e12f5fd0d98b2262f1ffd');
+  assert.equal(sha(new URL('./vectors-runner.mjs', import.meta.url)), '973811ae08f0748e84341b032611657843d8345017867db09c337253b7535517');
+  assert.equal(js.DO_IT_PATHS_VERSION, '1.3.0');
 });
