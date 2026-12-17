@@ -24,7 +24,7 @@ already converted from them.
   are merged into one bullet (the first row wins, and its empty fields are filled from the later one) and reported
   (`duplicate rows merged`).
 - A table row whose cells shifted (a missing alias cell) or whose card link is in another cell is matched to its
-  card. Its alias and outcome come from the card.
+  card. Its alias and outcome come from the card. A link that a summary merely quotes never claims that card.
 - `upsertIndexBullet` (closing a card on a converted ledger) treats a prefixed or percent-encoded bullet for the same
   card as that card, so it no longer appends a second bullet.
 
@@ -35,6 +35,8 @@ already converted from them.
   The result has normalised links, one bullet per card, no list items in Notes, and a reset description. It fixes
   `log.md` the same way (links relinked, one entry per card) and keeps its dates. A bullet's day comes from `log.md`,
   then its row, then the card. Idempotent; `--dry-run` writes nothing. On a clean ledger it reports `nothing to repair`.
+  A 2.4.0 bullet that lost its link (a shifted row) cannot be relinked and stays as it is. With only an `INDEX.md`,
+  `--repair` is the plain convert.
 - Stats line: `list rows`, `duplicate rows merged`, `notes`.
 
 ## 2.4.0 — 2026-12-17

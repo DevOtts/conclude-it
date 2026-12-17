@@ -21,7 +21,8 @@
 //   --repair: index.md is already OKF (written by 2.4.0 from a prefixed or list-format INDEX.md). Rebuilds index.md
 //      from its own bullets, the rows left in its Notes, a list-shaped description, and the cards (links normalised,
 //      one bullet per card, list items out of Notes, description reset), and fixes log.md the same way (links
-//      normalised, one entry per card). Idempotent; with --dry-run it writes nothing.
+//      normalised, one entry per card). Idempotent; with --dry-run it writes nothing. With only an INDEX.md (no
+//      index.md yet) --repair is the plain convert.
 //   --root PROJECT: the ledger is ledgerDir(PROJECT) (<main checkout>/.agents/history). --ledger DIR: the bundle root
 //   itself (use it for the vault mirror tier). --dry-run writes nothing (no lock, no temp file, no folder).
 // Exit codes: 0 ok (or nothing to do) | 1 refused (problems listed, nothing written) | 2 usage.
@@ -205,7 +206,12 @@ const SEP_INSIDE = /\s(?:—|–|-)\s/;
 export function parseListRow(line, n = 0) {
   const m = LIST_ITEM.exec(line); if (!m) return null;
   const body = m[1].trim();
-  const link = firstLink(body);
+  let link = firstLink(body);
+  // `**name** (date) — summary [card](path)`: the generic link is the row's own; an earlier link is a quote.
+  if (link && /^\*\*/.test(body)) {
+    const re = /\[((?:[^\]\\]|\\.)*)\]\(([^()\s]+)\)/g; let g;
+    while ((g = re.exec(body))) if (!URLISH.test(g[2]) && GENERIC_LINK_TEXT.test(g[1].trim())) { link = { text: g[1], target: g[2], index: g.index, end: g.index + g[0].length }; break; }
+  }
   const dm = /(?:^|[^\d])(\d{4}-\d{2}-\d{2})(?![\d])/.exec(body);
   if (!link && !dm) return null;
   const bold = /\*\*([^*]+)\*\*/.exec(body);
@@ -258,14 +264,21 @@ export function parseIndexTable(text) {
     const m = /^\[((?:[^\]\\]|\\.)*)\]\(([^()\s]+)\)$/.exec(r.session);
     if (m) { r.title = m[1]; r.link = m[2]; }
     else {
-      // A row whose cells shifted (no alias cell) or whose link sits in another cell: the first path link of the row.
-      const f = cells.map(firstLink).find(Boolean);
+      // A row whose cells shifted (no alias cell) or whose link sits in another cell: the first path link of the row,
+      // only when it is the row's own (before the summary cell, or a generic `[card](...)` link). A summary that
+      // merely quotes another session's card never claims that card (INIT-08).
+      const si = cols.indexOf('summary');
+      const li = cells.findIndex((c) => firstLink(c));
+      let f = li >= 0 ? firstLink(cells[li]) : null;
+      if (f && !(si < 0 || li < si || cells.length < cols.length || GENERIC_LINK_TEXT.test(f.text.trim()))) {
+        const g = cells.slice(li).map((c) => { const re = /\[((?:[^\]\\]|\\.)*)\]\(([^()\s]+)\)/g; let m; while ((m = re.exec(c))) if (!URLISH.test(m[2]) && GENERIC_LINK_TEXT.test(m[1].trim())) return { text: m[1], target: m[2] }; return null; }).find(Boolean);
+        f = g || null;
+      }
       r.link = f ? f.target : null;
       r.title = f && !GENERIC_LINK_TEXT.test(f.text.trim()) ? f.text : (r.session || (f ? f.text : ''));
       if (f && cells.length < cols.length) {
         // Cells are missing (an alias cell left out, say), so the columns no longer line up: keep the date, the link
         // and the last cell as the summary; alias and outcome come from the card.
-        const li = cells.findIndex((c) => firstLink(c));
         r.alias = ''; r.status = ''; r.tags = ''; r.project = '';
         r.summary = li >= 0 && li < cells.length - 1 ? cells[cells.length - 1] : '';
       } else if (f && /\]\(/.test(r.alias)) r.alias = '';
