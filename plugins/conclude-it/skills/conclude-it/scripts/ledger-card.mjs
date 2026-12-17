@@ -430,7 +430,7 @@ export function upgrade(flags, env = process.env) {
     const cardText = hitText ? editCard(hitText.raw, hitText.set, hitText.drop, finalBody) : renderCard(order, fields, finalBody);
     if (hitText) { const f2 = parseCard(cardText).fields; fields = { ...fields, ...f2 }; }
     writeAtomicText(cardPath, cardText);
-    const entry = { date: unq(fields.date) || date0, logDate: flags.date || new Date().toISOString().slice(0, 10), alias, file, project: unq(fields.project), impl: impl.length || hit ? impl.join(', ') : null, session: unq(fields.session), title: unq(fields.title), description: summary, status, tags: (parseList(fields.tags) || []).join(', ') };
+    const entry = { date: unq(fields.date) || date0, logDate: flags.date || new Date().toISOString().slice(0, 10), alias, file, project: unq(fields.project), impl: impl.length || hit ? impl.join(', ') : null, session: unq(fields.session), title: unq(fields.title), description: nonEmpty(flags.summary) ? summary : (unq(fields.description) || summary), status, tags: (parseList(fields.tags) || []).join(', ') };
     out.push(...writeIndex(hist, entry, warn));
     result = { cardPath, impl, sid, cardText, entry };
   });
