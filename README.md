@@ -320,7 +320,15 @@ still has the old `INDEX.md` table keeps getting rows until it is converted once
 node <plugin>/skills/conclude-it/scripts/ledger.mjs convert --dry-run --root <repo>   # see the plan
 node <plugin>/skills/conclude-it/scripts/ledger.mjs convert --root <repo>             # apply (idempotent)
 node <plugin>/skills/conclude-it/scripts/ledger.mjs convert --ledger <vault tier dir>  # the global mirror
+node <plugin>/skills/conclude-it/scripts/ledger.mjs convert --repair --root <repo>    # fix an index.md written by 2.4.0
 ```
+
+`INDEX.md` may be a table, a list (`- YYYY-MM-DD · [name](alias/file.md) — summary`, with `*`, ` - `, `-` and a
+`status:` prefix as variants), or both. Every row link is rewritten relative to the ledger folder
+(`.agents/history/X`, `./X` and an absolute path inside it all become `X`), each card gets one bullet (two rows for
+one card are merged and reported), and a row whose card is missing keeps its link and is reported. `--repair`
+rebuilds an `index.md` + `log.md` that 2.4.0 wrote from such an index (prefixed links, a card listed twice, list
+items in Notes or in the description); it is idempotent and `--dry-run` writes nothing.
 
 `do-it migrate` touches `.agents/` only through its explicit `--ledger` step, which runs this convert (`node <plugin>/bin/conclude-it.mjs ledger convert --root <main checkout> [--dry-run]`, the file do-it finds through `DO_IT_CONCLUDE_CLI`, or `conclude-it` on PATH); every other migrate step leaves the ledger alone.
 
