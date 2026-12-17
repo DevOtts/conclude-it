@@ -3,6 +3,40 @@
 All notable changes to conclude-it are documented here. This project adheres to
 [Semantic Versioning](https://semver.org/).
 
+## 2.4.1 — 2026-12-17
+
+Patch release: `ledger convert` reads the INDEX.md formats real ledgers use, and `--repair` fixes ledgers 2.4.0
+already converted from them.
+
+### Fixed
+- Row links that are repo-root-relative (`.agents/history/<alias>/<file>.md`), `./`-relative or absolute were copied
+  into `index.md` and `log.md` as written. Those links break because `index.md` lives inside the ledger folder, and
+  the row did not match its card, so the card was listed a second time. Every row link is now rewritten relative to
+  the ledger folder, and rows are matched to cards by that path. A row whose link reaches no card keeps its link, is
+  still listed, and is reported as a warning (counted in `rows whose card is missing`).
+- A list-format `INDEX.md` (`- YYYY-MM-DD · [name](alias/file.md) — summary`, with `*` for `-`, ` - ` for ` · `,
+  `-` for `—`, an optional outcome prefix such as `concluded-shipped:`, and the `- **name** (date, project) — summary
+  [card](path)` form) was read as prose: its first line became the bundle `description` and every card was listed
+  again. List items are now rows (date, link, summary, outcome). They never go to `# Notes`.
+- The `description` comes only from prose before the first table or list. It is never taken from a list item or a
+  table row. When there is no such prose, the default text is used.
+- A table plus list items (the vault mirror tier) is parsed as both. Two rows for one card, whether table or list,
+  are merged into one bullet (the first row wins, and its empty fields are filled from the later one) and reported
+  (`duplicate rows merged`).
+- A table row whose cells shifted (a missing alias cell) or whose card link is in another cell is matched to its
+  card. Its alias and outcome come from the card.
+- `upsertIndexBullet` (closing a card on a converted ledger) treats a prefixed or percent-encoded bullet for the same
+  card as that card, so it no longer appends a second bullet.
+
+### Added
+- `ledger convert --repair` (also `convert({ repair: true })` and `conclude-it ledger convert --repair`): for an
+  `index.md` that is already OKF but was written by 2.4.0 with these defects, it rebuilds `index.md` from its own
+  bullets, the rows left in its Notes, a list-shaped description (the summaries in it are recovered), and the cards.
+  The result has normalised links, one bullet per card, no list items in Notes, and a reset description. It fixes
+  `log.md` the same way (links relinked, one entry per card) and keeps its dates. A bullet's day comes from `log.md`,
+  then its row, then the card. Idempotent; `--dry-run` writes nothing. On a clean ledger it reports `nothing to repair`.
+- Stats line: `list rows`, `duplicate rows merged`, `notes`.
+
 ## 2.4.0 — 2026-12-17
 
 Minor release: the do-it "one home" layout (do-it 1.2.0, one-home CONTRACT v1.0) and an OKF v0.3 session ledger.

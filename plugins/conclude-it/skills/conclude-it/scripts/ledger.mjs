@@ -2,7 +2,7 @@
 // ledger.mjs - the session-history ledger as an OKF v0.3 bundle (do-it one-home CONTRACT section 8).
 // Zero dependencies, Node 18+. No network. Authored by DevOtts (https://github.com/DevOtts).
 //
-//   node ledger.mjs convert [--dry-run] [--root PROJECT | --ledger DIR] [--json]
+//   node ledger.mjs convert [--dry-run] [--repair] [--root PROJECT | --ledger DIR] [--json]
 //
 // convert (one-time, idempotent; do-it migrate calls it, or calls convert() from this module):
 //   1. Every existing card gets `type: Session Card` and `title` (first `# ` heading, else `session`, else the file
@@ -11,9 +11,17 @@
 //      to `x-conclude-it-outcome` (the value text is kept; a plain value YAML would reject or cut at " #" is quoted).
 //      Every other line and the body stay byte-identical; a byte-order mark before the opening `---` is dropped
 //      (OKF: the file starts with the `---` line).
-//   2. The INDEX.md table becomes index.md (bundle-root frontmatter, one `# YYYY-MM` section per month, newest first,
-//      one bullet per row; no row is dropped) and log.md (`## YYYY-MM-DD`, newest first). Cards with no row get a
-//      bullet too. On a case-insensitive filesystem INDEX.md -> index.md goes through a temp name (git mv when tracked).
+//   2. INDEX.md becomes index.md (bundle-root frontmatter, one `# YYYY-MM` section per month, newest first, one
+//      bullet per card) and log.md (`## YYYY-MM-DD`, newest first). INDEX.md rows are table rows AND list items
+//      (`- YYYY-MM-DD · [name](alias/file.md) — summary` and its variants); every row link is rewritten relative to
+//      the ledger folder (`.agents/history/X`, `./X`, an absolute path inside it -> `X`). Two rows for one card are
+//      merged and reported; a row whose link reaches no card keeps its link and is reported; no other row is dropped.
+//      Cards with no row get a bullet too. The description is the prose before the first table or list, never a row.
+//      On a case-insensitive filesystem INDEX.md -> index.md goes through a temp name (git mv when tracked).
+//   --repair: index.md is already OKF (written by 2.4.0 from a prefixed or list-format INDEX.md). Rebuilds index.md
+//      from its own bullets, the rows left in its Notes, a list-shaped description, and the cards (links normalised,
+//      one bullet per card, list items out of Notes, description reset), and fixes log.md the same way (links
+//      normalised, one entry per card). Idempotent; with --dry-run it writes nothing.
 //   --root PROJECT: the ledger is ledgerDir(PROJECT) (<main checkout>/.agents/history). --ledger DIR: the bundle root
 //   itself (use it for the vault mirror tier). --dry-run writes nothing (no lock, no temp file, no folder).
 // Exit codes: 0 ok (or nothing to do) | 1 refused (problems listed, nothing written) | 2 usage.
@@ -176,34 +184,99 @@ export function splitCells(line) {
 }
 const isSep = (l) => /^\s*\|(\s*:?-{3,}:?\s*\|)+\s*$/.test(l);
 const COLS = ['date', 'alias', 'project', 'impl', 'session', 'status', 'tags', 'summary'];
-// Parses every table row of INDEX.md. Returns { title, description, rows[], notes[], problems[] }.
+const URLISH = /^[a-z][a-z0-9+.-]*:/i;
+// The first Markdown link whose target is a path (not a URL). { text, target, index, end } or null.
+function firstLink(s) {
+  const re = /\[((?:[^\]\\]|\\.)*)\]\(([^()\s]+)\)/g; let m;
+  while ((m = re.exec(s))) if (!URLISH.test(m[2])) return { text: m[1], target: m[2], index: m.index, end: m.index + m[0].length };
+  return null;
+}
+const GENERIC_LINK_TEXT = /^(card|link|here|session|file|md)$/i;
+export const LIST_ITEM = /^ {0,3}[-*+]\s+(\S.*)$/;
+// An outcome written in front of a list row's summary ("concluded-shipped: ..."): one lowercase token that has a
+// hyphen or is a known outcome word, then ": ". Anything else stays part of the summary.
+const OUTCOME_WORDS = new Set(['concluded', 'shipped', 'done', 'closed', 'parked', 'abandoned', 'partial', 'blocked', 'open', 'merged', 'unknown', 'superseded']);
+const SEP_AFTER = /^\s*(?:—|–|-|:|·)\s+/;
+const SEP_INSIDE = /\s(?:—|–|-)\s/;
+// One list item of a legacy index read as a row, or null when it is prose (no card link and no ISO date). Shapes:
+//   - YYYY-MM-DD · [name](alias/file.md) — summary          (also " - " for " · ", "-" for "—", "*" for "-")
+//   - YYYY-MM-DD · Project · [name](alias/file.md) — status-word: summary
+//   - **name** (YYYY-MM-DD, project) — summary [card](alias/file.md)
+export function parseListRow(line, n = 0) {
+  const m = LIST_ITEM.exec(line); if (!m) return null;
+  const body = m[1].trim();
+  const link = firstLink(body);
+  const dm = /(?:^|[^\d])(\d{4}-\d{2}-\d{2})(?![\d])/.exec(body);
+  if (!link && !dm) return null;
+  const bold = /\*\*([^*]+)\*\*/.exec(body);
+  let summary = '';
+  if (link) {
+    const after = body.slice(link.end); const s = SEP_AFTER.exec(after);
+    if (s) summary = after.slice(s[0].length);
+    else { const before = body.slice(0, link.index); const k = before.search(SEP_INSIDE); if (k >= 0) summary = before.slice(k).replace(/^\s*(?:—|–|-)\s*/, ''); }
+  } else { const k = body.search(SEP_INSIDE); if (k >= 0) summary = body.slice(k).replace(/^\s*(?:—|–|-)\s*/, ''); }
+  summary = summary.trim();
+  let outcome = '';
+  const o = /^([a-z][a-z0-9]*(?:-[a-z0-9]+)*):\s+(\S.*)$/.exec(summary);
+  if (o && (o[1].includes('-') || OUTCOME_WORDS.has(o[1]))) { outcome = o[1]; summary = o[2]; }
+  let title;
+  if (link && !GENERIC_LINK_TEXT.test(link.text.trim())) title = link.text;
+  else if (bold) title = mdText(bold[1]);
+  else if (link) title = mdText(path.posix.basename(link.target).replace(/\.md$/, '').replace(/^\d{4}-\d{2}-\d{2}--/, ''));
+  else title = mdText(body.split(SEP_INSIDE)[0].replace(/^\d{4}-\d{2}-\d{2}\s*(?:·|-)?\s*/, '') || body);
+  return { line: n, raw: line, kind: 'list', date: dm ? dm[1] : '', alias: '', status: outcome, summary, title, link: link ? link.target : null };
+}
+// Parses a legacy INDEX.md: every table row and every list item that is a row (parseListRow), in file order.
+// description = the prose before the first table or list (never a list item or a table row); prose after it is
+// kept as notes. Returns { title, description, rows[], notes[], problems[] }.
 export function parseIndexTable(text) {
   const lines = String(text).replace(/^\uFEFF/, '').split(/\r?\n/);
   let title = null; const pre = []; const notes = []; const rows = []; const problems = [];
-  let cols = null; let seenTable = false;
+  let cols = null; let started = false;
   lines.forEach((l, n) => {
     const cells = splitCells(l);
     if (!cells) {
-      if (!seenTable) { const h = /^#\s+(.+?)\s*$/.exec(l); if (h && title == null) title = h[1]; else if (l.trim()) pre.push(l.trim()); }
+      if (LIST_ITEM.test(l)) {
+        started = true;
+        const r = parseListRow(l, n + 1);
+        if (r) rows.push(r); else notes.push(l);
+        return;
+      }
+      if (!started) { const h = /^#\s+(.+?)\s*$/.exec(l); if (h && title == null) title = h[1]; else if (l.trim()) pre.push(l.trim()); }
       else if (l.trim()) notes.push(l);
       return;
     }
-    seenTable = true;
+    started = true;
     if (isSep(l)) return;
     const low = cells.map((c) => c.toLowerCase());
     if (low.includes('date') && low.includes('session')) { cols = low; return; }
     if (!cols) { problems.push(`line ${n + 1}: table row before any header row`); return; }
-    const r = { line: n + 1, raw: l };
+    const r = { line: n + 1, raw: l, kind: 'table' };
     for (const k of COLS) { const i = cols.indexOf(k); r[k] = i >= 0 && i < cells.length ? cells[i] : ''; }
     const si = cols.indexOf('summary');
     if (si >= 0 && cells.length > cols.length) r.summary = cells.slice(si).join(' | '); // an overflowing row keeps every cell
     const m = /^\[((?:[^\]\\]|\\.)*)\]\(([^()\s]+)\)$/.exec(r.session);
-    r.title = m ? m[1] : r.session; r.link = m ? m[2] : null;
+    if (m) { r.title = m[1]; r.link = m[2]; }
+    else {
+      // A row whose cells shifted (no alias cell) or whose link sits in another cell: the first path link of the row.
+      const f = cells.map(firstLink).find(Boolean);
+      r.link = f ? f.target : null;
+      r.title = f && !GENERIC_LINK_TEXT.test(f.text.trim()) ? f.text : (r.session || (f ? f.text : ''));
+      if (f && cells.length < cols.length) {
+        // Cells are missing (an alias cell left out, say), so the columns no longer line up: keep the date, the link
+        // and the last cell as the summary; alias and outcome come from the card.
+        const li = cells.findIndex((c) => firstLink(c));
+        r.alias = ''; r.status = ''; r.tags = ''; r.project = '';
+        r.summary = li >= 0 && li < cells.length - 1 ? cells[cells.length - 1] : '';
+      } else if (f && /\]\(/.test(r.alias)) r.alias = '';
+    }
     rows.push(r);
   });
   return { title, description: pre.join(' '), rows, notes, problems };
 }
 const unesc = (s) => String(s ?? '').replace(/\\\|/g, '|');
+// A description that is really a list item or a table row (what 2.4.0 wrote for a bullet-only INDEX.md).
+export const listLike = (s) => /^\s*(?:[-*+]\s|\|)/.test(String(s ?? ''));
 
 // ---------- OKF index.md / log.md ----------
 const mdText = (s) => String(s ?? '').replace(/[\r\n]+/g, ' ').replace(/([[\]])/g, '\\$1').trim();
@@ -226,12 +299,13 @@ export const defaultIndexMeta = (project) => ({
   title: `Session history${project ? ` (${project})` : ''}`,
   description: 'One card per session that worked here, newest first. Read the card before distilling a transcript.',
 });
-const monthOf = (d) => (DATE.exec(String(d ?? '')) || [])[1]?.slice(0, 7) || null;
+const monthOf = (d) => (/^(\d{4}-\d{2})(?:-\d{2})?(?!\d)/.exec(String(d ?? '')) || [])[1] || null;
 const dayOf = (d) => (DATE.exec(String(d ?? '')) || [])[1] || null;
 // Full render (convert): entries sorted by date, newest first, stable; undated entries in a last `# Undated` section.
+// An entry dated by month only (YYYY-MM, a repaired bullet with no other date) sorts last within its month.
 export function renderIndex(meta, entries, notes = []) {
   const sorted = entries.map((e, i) => ({ e, i })).sort((a, b) => {
-    const x = dayOf(a.e.date) || ''; const y = dayOf(b.e.date) || '';
+    const x = dayOf(a.e.date) || monthOf(a.e.date) || ''; const y = dayOf(b.e.date) || monthOf(b.e.date) || '';
     return x === y ? a.i - b.i : (x < y ? 1 : -1);
   }).map((x) => x.e);
   const out = [indexHeader(meta)];
@@ -263,7 +337,9 @@ export function upsertIndexBullet(text, e, meta) {
   if (text == null || text.trim() === '') return renderIndex(meta, [e]);
   const eol = text.includes('\r\n') ? '\r\n' : '\n';
   const lines = text.split(/\r?\n/);
-  for (let i = 0; i < lines.length; i++) if (e.link && linkOfBullet(lines[i]) === e.link) { if (lines[i] === line) return text; lines[i] = line; return lines.join(eol); }
+  // Same card = same ledger-relative path (a `.agents/history/`-prefixed, `./` or percent-encoded link matches too).
+  const want = ledgerRel(e.link);
+  for (let i = 0; i < lines.length; i++) { const b = linkOfBullet(lines[i]); if (e.link && b && (b === e.link || (want && ledgerRel(b) === want))) { if (lines[i] === line) return text; lines[i] = line; return lines.join(eol); } }
   const m = monthOf(e.date) || 'Undated';
   const h = lines.findIndex((l) => l === `# ${m}`);
   if (h >= 0) { let j = h + 1; while (j < lines.length && lines[j].trim() === '') j++; lines.splice(j, 0, line); return lines.join(eol); }
@@ -351,8 +427,25 @@ function walk(root) {
   rec(root);
   return out;
 }
-// A link target compared by its decoded path, so `a%2Bb.md` and `a+b.md` are the same card.
-const normLink = (l) => { if (!l || /^[a-z][a-z0-9+.-]*:/i.test(l)) return null; const s = l.split('#')[0].replace(/^\/+/, '').split('/').map((x) => { try { return decodeURIComponent(x); } catch { return x; } }).join('/'); return path.posix.normalize(s); };
+// A link target as a path relative to the ledger folder, compared decoded (so `a%2Bb.md` and `a+b.md` are the same
+// card). Accepted forms: `X`, `./X`, `.agents/history/X` (a repo-root-relative link, any prefix ending in
+// `.agents/history/`), and an absolute path inside the ledger folder `dir`. Null for a URL or an empty link.
+// Another absolute path, or one that leaves the folder, comes back normalised but unchanged otherwise.
+export function ledgerRel(link, dir = null) {
+  if (!link || URLISH.test(link)) return null;
+  let s = String(link).split('#')[0].split('/').map((x) => { try { return decodeURIComponent(x); } catch { return x; } }).join('/');
+  if (!s) return null;
+  if (s.startsWith('/')) {
+    if (!dir) return path.posix.normalize(s);
+    const roots = [path.resolve(dir)]; try { roots.push(fs.realpathSync(dir)); } catch { /* missing */ }
+    const inside = roots.map((r) => path.relative(r, s)).find((r) => r && !r.startsWith('..') && !path.isAbsolute(r));
+    if (!inside) return path.posix.normalize(s);
+    s = posix(inside);
+  }
+  s = s.replace(/^(?:\.\/)+/, '').replace(/^(?:.*\/)?\.agents\/history\//, '');
+  return path.posix.normalize(s);
+}
+const normLink = (l, dir = null) => ledgerRel(l, dir);
 // A bundle path as a Markdown link target: every segment percent-encoded, parentheses included (a bare `(` or `)`
 // would end the link).
 export const linkOf = (rel) => rel.split('/').map((x) => encodeURIComponent(x).replace(/[()'!*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)).join('/');
@@ -362,8 +455,125 @@ export function resolveLedger({ root, ledger, env = process.env } = {}) {
   if (ledger) return path.resolve(ledger);
   return ledgerDir({ project: path.resolve(root || process.cwd()), cwd: path.resolve(root || process.cwd()), env });
 }
-export function planConvert(dir) {
-  const plan = { dir, cards: [], skipped: [], conflicts: [], warnings: [], problems: [], index: null, log: null, rename: null, recover: null, stats: {} };
+// Rows (legacy table rows, list rows, or bullets read back from index.md) -> index entries: one per card, by the
+// card's ledger-relative path. A link that reaches a card is rewritten to that path (relative to the ledger folder,
+// where index.md lives); a link that reaches no card keeps its text and is reported. Two rows for one card are
+// merged (the first wins; an empty field is filled from the later one) and counted.
+function entriesFromRows(dir, rows, cardInfo) {
+  const byKey = new Map(); const out = []; const duplicates = []; const dangling = [];
+  for (const r of rows) {
+    const rel = normLink(r.link, dir);
+    const card = rel != null ? cardInfo.get(rel) : null;
+    const alias = unesc(r.alias);
+    const e = {
+      date: dayOf(unesc(r.date)) ? unesc(r.date) : (card?.date || r.month || unesc(r.date)),
+      titleRaw: r.title || '(untitled)',
+      link: card ? linkOf(rel) : r.link,
+      description: unesc(r.summary),
+      alias: alias || card?.alias || '',
+      outcome: unesc(r.status) || card?.outcome || '',
+    };
+    if (r.dateHint && !dayOf(unesc(r.date))) e.date = r.dateHint;
+    if (rel != null && byKey.has(rel)) {
+      const k = byKey.get(rel);
+      for (const f of ['description', 'alias', 'outcome']) if (!k[f] && e[f]) k[f] = e[f];
+      if (!dayOf(k.date) && dayOf(e.date)) k.date = e.date;
+      duplicates.push(`${r.where || 'line'} ${r.line}: ${r.link} (same card as an earlier entry; merged)`);
+      continue;
+    }
+    if (rel != null) byKey.set(rel, e);
+    if (r.link && !card) dangling.push(`${r.where || 'line'} ${r.line}: ${r.link}`);
+    out.push(e);
+  }
+  return { entries: out, keys: new Set(byKey.keys()), duplicates, dangling };
+}
+
+// An OKF index.md read back (for --repair): frontmatter title/description, the bullets of every month section (and
+// `# Undated`) as rows, and the Notes section split into rows (list items, table rows) and prose that stays a note.
+const OKF_BULLET = /^\* \[((?:[^\]\\]|\\.)*)\]\(([^()\s]+)\)(?: - (.*))?$/;
+export function parseOkfIndex(text) {
+  const v = frontmatterView(String(text ?? ''));
+  const title = fmValue(v, 'title'); const description = fmValue(v, 'description');
+  const body = v.fm ? v.lines.slice(v.end + 1).map(bare) : v.lines.map(bare);
+  const rows = []; const notes = []; let section = null; let cols = null;
+  const base = v.fm ? v.end + 2 : 1;
+  body.forEach((l, i) => {
+    const n = base + i;
+    const h = /^# (.+?)\s*$/.exec(l);
+    if (h) { section = /^\d{4}-\d{2}$/.test(h[1]) ? { month: h[1] } : h[1] === 'Undated' ? { month: null } : { notes: true }; cols = null; return; }
+    if (!section) { if (l.trim()) notes.push(l); return; }
+    if (!section.notes) {
+      const b = OKF_BULLET.exec(l);
+      if (b) { rows.push({ line: n, where: 'index.md line', kind: 'okf', title: b[1], link: b[2], summary: b[3] || '', date: '', month: section.month || '', alias: '', status: '' }); return; }
+      const nb = /^\* (.+?)(?: - (.*))?$/.exec(l);
+      if (nb) { rows.push({ line: n, where: 'index.md line', kind: 'okf', title: nb[1], link: null, summary: nb[2] || '', date: '', month: section.month || '', alias: '', status: '' }); return; }
+      if (l.trim()) notes.push(l);
+      return;
+    }
+    // Notes kept from INDEX.md by 2.4.0: list items and table rows there are rows that were missed.
+    const cells = splitCells(l);
+    if (cells) {
+      if (isSep(l)) return;
+      const low = cells.map((c) => c.toLowerCase());
+      if (low.includes('date') && low.includes('session')) { cols = low; return; }
+      if (cols) { const t = parseIndexTable([`| ${cols.join(' | ')} |`, l].join('\n')); if (t.rows.length) { rows.push({ ...t.rows[0], line: n, where: 'index.md line' }); return; } }
+      notes.push(l); return;
+    }
+    const r = LIST_ITEM.test(l) ? parseListRow(l, n) : null;
+    if (r) { rows.push({ ...r, where: 'index.md line' }); return; }
+    if (l.trim()) notes.push(l);
+  });
+  return { title, description, rows, notes };
+}
+// A 2.4.0 description that holds a whole bullet-format INDEX.md joined into one line: split back into list rows.
+export function rowsFromListDescription(desc) {
+  if (!listLike(desc)) return [];
+  return String(desc).split(/\s(?=[-*+]\s+(?:\d{4}-\d{2}-\d{2}|\*\*|\[))/).map((x, i) => parseListRow(x.trim(), i + 1)).filter(Boolean).map((r) => ({ ...r, where: 'description item' }));
+}
+// log.md read back: every `* **Session**: [t](link) ...` line with its `## YYYY-MM-DD` section.
+const LOG_LINE = /^\* \*\*Session\*\*: \[((?:[^\]\\]|\\.)*)\]\(([^()\s]+)\)/;
+function repairLog(dir, logText, entries, keyOf) {
+  const lines = logText == null ? [] : logText.split(/\r?\n/);
+  const eol = logText && logText.includes('\r\n') ? '\r\n' : '\n';
+  const seen = new Set(); const out = []; let dropped = 0; let relinked = 0;
+  for (const l of lines) {
+    const m = LOG_LINE.exec(l);
+    if (!m) { out.push(l); continue; }
+    const rel = normLink(m[2], dir); const target = rel != null && keyOf.has(rel) ? keyOf.get(rel) : null;
+    const key = rel ?? `raw:${m[2]}`;
+    if (seen.has(key)) { dropped++; continue; }
+    seen.add(key);
+    if (target && target !== m[2]) { out.push(l.replace(`](${m[2]})`, `](${target})`)); relinked++; } else out.push(l);
+  }
+  // Drop a `## date` heading left with no entry.
+  const kept = [];
+  for (let i = 0; i < out.length; i++) {
+    if (/^## \d{4}-\d{2}-\d{2}$/.test(out[i])) { let j = i + 1; while (j < out.length && out[j].trim() === '') j++; if (j >= out.length || /^##? /.test(out[j])) continue; }
+    kept.push(out[i]);
+  }
+  let text = logText == null ? null : (dropped ? kept.join(eol).replace(/(\r?\n){3,}/g, `${eol}${eol}`) : kept.join(eol));
+  let added = 0;
+  for (const e of [...entries].reverse()) {
+    if (!dayOf(e.date)) continue;
+    const rel = normLink(e.link, dir);
+    if (rel != null && seen.has(rel)) continue;
+    const t = addLogEntry(text, e); if (t !== text) { text = t; added++; }
+  }
+  return { text, dropped, relinked, added };
+}
+// log.md dates by card path (first entry wins: the log is newest first), for --repair.
+function logDates(dir, logText) {
+  const out = new Map(); let d = null;
+  for (const l of String(logText ?? '').split(/\r?\n/)) {
+    const h = /^## (\d{4}-\d{2}-\d{2})$/.exec(l); if (h) { d = h[1]; continue; }
+    const m = LOG_LINE.exec(l); if (!m || !d) continue;
+    const rel = normLink(m[2], dir); if (rel != null && !out.has(rel)) out.set(rel, d);
+  }
+  return out;
+}
+
+export function planConvert(dir, { repair = false } = {}) {
+  const plan = { dir, repair, cards: [], skipped: [], conflicts: [], warnings: [], problems: [], index: null, log: null, rename: null, recover: null, stats: {} };
   const names = exactNames(dir);
   if (!names.size) { plan.problems.push(`ledger folder missing or empty: ${dir}`); return plan; }
   if (names.has('.INDEX.md.pre-convert')) plan.recover = names.has('index.md') ? 'drop-backup' : 'restore-backup';
@@ -373,7 +583,10 @@ export function planConvert(dir) {
   const logText = names.has('log.md') ? fs.readFileSync(path.join(dir, 'log.md'), 'utf8') : null;
   const table = legacyText != null ? parseIndexTable(legacyText) : { rows: [], notes: [], problems: [], title: null, description: '' };
   plan.problems.push(...table.problems);
-  const linked = new Set(table.rows.map((r) => normLink(r.link)).filter(Boolean));
+  const okf = okfText != null && repair ? parseOkfIndex(okfText) : null;
+  const descRows = okf ? rowsFromListDescription(okf.description) : [];
+  const allRows = okf ? [...okf.rows, ...descRows, ...table.rows] : table.rows;
+  const linked = new Set(allRows.map((r) => normLink(r.link, dir)).filter((x) => x != null));
   // 1. cards
   const cardInfo = new Map();
   for (const rel of walk(dir)) {
@@ -389,19 +602,36 @@ export function planConvert(dir) {
     cardInfo.set(rel, { title: cardTitle(after.v, rel), date: after.f.date || (DATE.exec(path.basename(rel)) || [])[1] || null, alias: after.f.alias || (rel.includes('/') ? rel.split('/')[0] : ''), outcome: outcomeOf(after.f), description: after.f.description || '' });
     if (c.text !== text) plan.cards.push({ rel, before: text, after: c.text, changes: c.changes });
   }
-  // 2. index entries: one per INDEX row (no row dropped), then one per card no row links to
-  const rowEntries = table.rows.map((r) => ({ date: unesc(r.date), titleRaw: r.title || '(untitled)', link: r.link, description: unesc(r.summary), alias: unesc(r.alias), outcome: unesc(r.status) }));
-  const existing = new Set([...indexLinks(okfText)].map(normLink));
-  const cardEntries = [...cardInfo.entries()].filter(([rel]) => !linked.has(rel)).map(([rel, c]) => ({ date: c.date, title: c.title, link: linkOf(rel), description: c.description, alias: c.alias, outcome: c.outcome }));
-  const missingCards = table.rows.filter((r) => r.link && !cardInfo.has(normLink(r.link))).map((r) => `line ${r.line}: ${r.link}`);
-  plan.stats = { cards: cardInfo.size, cardsChanged: plan.cards.length, rows: table.rows.length, cardsWithoutRow: okfText == null ? cardEntries.length : cardEntries.filter((e) => !existing.has(normLink(e.link))).length, rowsWithoutCard: missingCards.length, undatedRows: rowEntries.filter((e) => !dayOf(e.date)).length, notes: table.notes.length, skipped: plan.skipped.length };
-  plan.rowsWithoutCard = missingCards;
-  const meta = { title: table.title || defaultIndexMeta(null).title, description: table.description || defaultIndexMeta(null).description };
-  if (okfText == null) {
+  // --repair: a bullet's day comes from log.md (the row date convert used), else its row, else the card.
+  if (okf) { const ld = logDates(dir, logText); for (const r of allRows) { const rel = normLink(r.link, dir); if (rel != null && ld.has(rel) && !dayOf(r.date)) r.dateHint = ld.get(rel); } }
+  // 2. index entries: one per card that rows link to (rows merged by card path), then one per card no row links to
+  const built = entriesFromRows(dir, allRows, cardInfo);
+  const rowEntries = built.entries;
+  const cardEntries = [...cardInfo.entries()].filter(([rel]) => !built.keys.has(rel)).map(([rel, c]) => ({ date: c.date, title: c.title, link: linkOf(rel), description: c.description, alias: c.alias, outcome: c.outcome }));
+  const existing = new Set([...indexLinks(okfText)].map((l) => normLink(l, dir)));
+  const listRows = allRows.filter((r) => r.kind === 'list').length;
+  plan.rowsWithoutCard = built.dangling;
+  plan.duplicateRows = built.duplicates;
+  const meta = { title: table.title || defaultIndexMeta(null).title, description: (!listLike(table.description) && table.description) || defaultIndexMeta(null).description };
+  if (okf) {
+    meta.title = okf.title || meta.title;
+    meta.description = (okf.description && !listLike(okf.description)) ? okf.description : defaultIndexMeta(null).description;
+  }
+  const notes = okf ? [...okf.notes, ...table.notes] : table.notes;
+  plan.stats = { cards: cardInfo.size, cardsChanged: plan.cards.length, rows: allRows.length - listRows, listRows, cardsWithoutRow: okfText == null || okf ? cardEntries.length : cardEntries.filter((e) => !existing.has(normLink(e.link, dir))).length, rowsWithoutCard: built.dangling.length, duplicateRows: built.duplicates.length, undatedRows: rowEntries.filter((e) => !dayOf(e.date)).length, notes: notes.length, listNotes: notes.filter((l) => LIST_ITEM.test(l)).length, skipped: plan.skipped.length };
+  if (okfText == null || okf) {
     const all = [...rowEntries, ...cardEntries];
-    const text = renderIndex(meta, all, table.notes);
-    const bullets = text.split('\n').filter((l) => l.startsWith('* ')).length;
+    const text = renderIndex(meta, all, notes);
+    const body = text.split('\n'); const ni = body.findIndex((l) => /^# Notes/.test(l));
+    const bullets = (ni >= 0 ? body.slice(0, ni) : body).filter((l) => l.startsWith('* ')).length;
     if (bullets !== all.length) plan.problems.push(`index render lost entries: ${all.length} in, ${bullets} out`);
+    if (okf) {
+      if (text !== okfText) plan.index = { from: 'index.md', text, entries: all.length, rebuilt: true };
+      const keyOf = new Map(); for (const e of all) { const rel = normLink(e.link, dir); if (rel != null && cardInfo.has(rel)) keyOf.set(rel, e.link); }
+      const lg = repairLog(dir, logText, all, keyOf);
+      if (lg.text !== logText) plan.log = { text: lg.text, entries: lg.added, dropped: lg.dropped, relinked: lg.relinked, rebuilt: true };
+      return plan;
+    }
     plan.index = { from: legacyName, text, entries: all.length };
     if (legacyName) plan.rename = { from: legacyName, tracked: gitTracked(dir, legacyName) };
     let lt = logText;
@@ -410,7 +640,7 @@ export function planConvert(dir) {
     if (lt !== logText) plan.log = { text: lt, entries: all.filter((e) => dayOf(e.date)).length };
   } else {
     // Already converted: add what is missing (rows of an INDEX.md left beside it, cards with no bullet). Idempotent.
-    const add = [...rowEntries.filter((e) => !e.link || !existing.has(normLink(e.link))), ...cardEntries.filter((e) => !existing.has(normLink(e.link)))];
+    const add = [...rowEntries.filter((e) => !e.link || !existing.has(normLink(e.link, dir))), ...cardEntries.filter((e) => !existing.has(normLink(e.link, dir)))];
     let it = okfText; let lt = logText;
     for (const e of [...add].reverse()) { it = upsertIndexBullet(it, e, meta); lt = addLogEntry(lt, e); }
     if (it !== okfText) plan.index = { from: 'index.md', text: it, entries: add.length };
@@ -442,10 +672,10 @@ export function applyConvert(plan) {
         if (plan.rename.tracked) { git(dir, 'mv', '--', '.INDEX.md.pre-convert', 'index.md'); writeAtomic(path.join(dir, 'index.md'), plan.index.text); }
         else { writeAtomic(path.join(dir, 'index.md'), plan.index.text); fs.unlinkSync(bak); }
         done.push(`${plan.rename.from === 'INDEX.md' ? 'INDEX.md' : 'interrupted INDEX.md'} -> index.md (${plan.index.entries} entries${plan.rename.tracked ? ', git mv' : ''})`);
-      } else { writeAtomic(path.join(dir, 'index.md'), plan.index.text); done.push(`index.md: ${plan.index.entries} entr${plan.index.entries === 1 ? 'y' : 'ies'} ${plan.index.from === 'index.md' ? 'added' : 'written'}`); }
+      } else { writeAtomic(path.join(dir, 'index.md'), plan.index.text); done.push(plan.index.rebuilt ? `index.md: rebuilt (${plan.index.entries} bullet(s))` : `index.md: ${plan.index.entries} entr${plan.index.entries === 1 ? 'y' : 'ies'} ${plan.index.from === 'index.md' ? 'added' : 'written'}`); }
     }
     if (plan.recover === 'drop-backup') { try { fs.unlinkSync(bak); done.push('removed the backup of an interrupted rename'); } catch { /* gone */ } }
-    if (plan.log) { writeAtomic(path.join(dir, 'log.md'), plan.log.text); done.push(`log.md: ${plan.log.entries} dated entr${plan.log.entries === 1 ? 'y' : 'ies'}`); }
+    if (plan.log) { writeAtomic(path.join(dir, 'log.md'), plan.log.text); done.push(plan.log.rebuilt ? `log.md: repaired (${plan.log.relinked} link(s) relinked, ${plan.log.dropped} duplicate(s) dropped, ${plan.log.entries} added)` : `log.md: ${plan.log.entries} dated entr${plan.log.entries === 1 ? 'y' : 'ies'}`); }
   });
   return done;
 }
@@ -453,12 +683,13 @@ export function applyConvert(plan) {
 export function describePlan(plan, { dryRun }) {
   const s = plan.stats; const L = [];
   L.push(`ledger: ${plan.dir}`);
-  L.push(`${dryRun ? 'dry run (nothing written)' : 'apply'}: ${s.cards ?? 0} card(s), ${s.cardsChanged ?? 0} to backfill; INDEX rows ${s.rows ?? 0}; cards without a row ${s.cardsWithoutRow ?? 0}; rows whose card is missing ${s.rowsWithoutCard ?? 0}; undated rows ${s.undatedRows ?? 0}; non-card .md skipped ${s.skipped ?? 0}`);
+  L.push(`${dryRun ? 'dry run (nothing written)' : 'apply'}${plan.repair ? ' --repair' : ''}: ${s.cards ?? 0} card(s), ${s.cardsChanged ?? 0} to backfill; INDEX rows ${s.rows ?? 0}; list rows ${s.listRows ?? 0}; cards without a row ${s.cardsWithoutRow ?? 0}; rows whose card is missing ${s.rowsWithoutCard ?? 0}; duplicate rows merged ${s.duplicateRows ?? 0}; undated rows ${s.undatedRows ?? 0}; notes ${s.notes ?? 0}; non-card .md skipped ${s.skipped ?? 0}`);
   for (const c of plan.cards) L.push(`card ${c.rel}: ${c.changes.join(' ')}`);
-  if (plan.index) L.push(plan.rename ? `${plan.rename.from} -> index.md (${plan.index.entries} bullet(s), month sections; ${plan.rename.tracked ? 'git mv through a temp name' : 'rename through a temp name'})` : `index.md: +${plan.index.entries} bullet(s)`);
-  if (plan.log) L.push(`log.md: ${plan.log.entries} dated entr${plan.log.entries === 1 ? 'y' : 'ies'}`);
-  if (!plan.cards.length && !plan.index && !plan.log && !plan.problems.length) L.push('nothing to convert (already an OKF ledger)');
-  for (const r of plan.rowsWithoutCard || []) L.push(`note: row ${r} has no card file (kept as a bullet)`);
+  if (plan.index) L.push(plan.rename ? `${plan.rename.from} -> index.md (${plan.index.entries} bullet(s), month sections; ${plan.rename.tracked ? 'git mv through a temp name' : 'rename through a temp name'})` : plan.index.rebuilt ? `index.md: rebuilt (${plan.index.entries} bullet(s))` : `index.md: +${plan.index.entries} bullet(s)`);
+  if (plan.log) L.push(plan.log.rebuilt ? `log.md: repaired (${plan.log.relinked} link(s) relinked, ${plan.log.dropped} duplicate(s) dropped, ${plan.log.entries} added)` : `log.md: ${plan.log.entries} dated entr${plan.log.entries === 1 ? 'y' : 'ies'}`);
+  if (!plan.cards.length && !plan.index && !plan.log && !plan.problems.length) L.push(plan.repair ? 'nothing to repair (index.md and log.md already clean)' : 'nothing to convert (already an OKF ledger)');
+  for (const r of plan.rowsWithoutCard || []) L.push(`warning: row ${r} has no card file (link kept, bullet kept)`);
+  for (const r of plan.duplicateRows || []) L.push(`warning: row ${r}`);
   for (const x of plan.skipped) L.push(`skipped (not a card): ${x}`);
   for (const c of plan.conflicts) L.push(`warning: ${c}`);
   for (const w of plan.warnings) L.push(`warning: ${w}`);
@@ -466,33 +697,33 @@ export function describePlan(plan, { dryRun }) {
   return L;
 }
 
-export function convert({ root, ledger, dryRun = false, env = process.env } = {}) {
+export function convert({ root, ledger, dryRun = false, repair = false, env = process.env } = {}) {
   const dir = resolveLedger({ root, ledger, env });
   let st = null; try { st = fs.lstatSync(dir); } catch { /* none */ }
   if (!st) return { dir, code: 0, lines: [`ledger: ${dir}`, 'no ledger folder; nothing to convert'], plan: null };
   if (!st.isDirectory()) return { dir, code: 1, lines: [`ledger: ${dir}`, 'problem: not a directory'], plan: null };
-  const plan = planConvert(dir);
+  const plan = planConvert(dir, { repair });
   const lines = describePlan(plan, { dryRun });
   if (plan.problems.length) return { dir, code: 1, lines: [...lines, 'refused: nothing written'], plan };
   if (dryRun) return { dir, code: 0, lines, plan };
   const done = applyConvert(plan);
-  return { dir, code: 0, lines: [...lines.slice(0, 2), ...(done.length ? done : ['nothing to convert (already an OKF ledger)'])], plan };
+  return { dir, code: 0, lines: [...lines.slice(0, 2), ...(done.length ? done : [repair ? 'nothing to repair (index.md and log.md already clean)' : 'nothing to convert (already an OKF ledger)'])], plan };
 }
 
 export function main(argv = process.argv.slice(2), env = process.env) {
   try {
-    const flags = { 'dry-run': false, json: false }; const pos = [];
+    const flags = { 'dry-run': false, json: false, repair: false }; const pos = [];
     for (let i = 0; i < argv.length; i++) {
       const a = argv[i];
-      if (a === '--dry-run' || a === '--json') { flags[a.slice(2)] = true; continue; }
+      if (a === '--dry-run' || a === '--json' || a === '--repair') { flags[a.slice(2)] = true; continue; }
       if (a === '--root' || a === '--ledger') { if (i + 1 >= argv.length) throw new Fail(`${a} needs a value`, 2); flags[a.slice(2)] = argv[++i]; continue; }
       if (a.startsWith('--')) throw new Fail(`unknown flag ${a}`, 2);
       pos.push(a);
     }
-    if (pos[0] !== 'convert' || pos.length > 1) throw new Fail('usage: ledger convert [--dry-run] [--root PROJECT | --ledger DIR] [--json]', 2);
+    if (pos[0] !== 'convert' || pos.length > 1) throw new Fail('usage: ledger convert [--dry-run] [--repair] [--root PROJECT | --ledger DIR] [--json]', 2);
     if (flags.root && flags.ledger) throw new Fail('--root and --ledger are exclusive', 2);
-    let r; try { r = convert({ root: flags.root, ledger: flags.ledger, dryRun: flags['dry-run'], env }); } catch (e) { if (e instanceof Fail) throw e; throw new Fail(`convert failed: ${e.message}`, 1); }
-    if (flags.json) process.stdout.write(`${JSON.stringify({ dir: r.dir, code: r.code, dry_run: flags['dry-run'], stats: r.plan?.stats || null, lines: r.lines }, null, 2)}\n`);
+    let r; try { r = convert({ root: flags.root, ledger: flags.ledger, dryRun: flags['dry-run'], repair: flags.repair, env }); } catch (e) { if (e instanceof Fail) throw e; throw new Fail(`convert failed: ${e.message}`, 1); }
+    if (flags.json) process.stdout.write(`${JSON.stringify({ dir: r.dir, code: r.code, dry_run: flags['dry-run'], repair: flags.repair, stats: r.plan?.stats || null, lines: r.lines }, null, 2)}\n`);
     else for (const l of r.lines) process.stdout.write(`${l}\n`);
     return r.code;
   } catch (e) {
