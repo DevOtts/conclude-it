@@ -21,6 +21,7 @@ Minor release: a SessionStart hook that keeps the slash menu tidy when the do-it
 ### Notes
 - No other behaviour change. The CP-03 archive fixes after 2.2.0 (R4 to R6, ending with the FIFO
   class) were already listed under 2.2.0 and are unchanged.
+- **Whole-repo installs.** When a marketplace installs the whole repo (the do-it `devotts` marketplace does), the plugin root is the repo root and the loaded skill is the root `SKILL.md`. A repo-root `hooks/hooks.json` now registers the same script, and the hook also toggles the root `SKILL.md` when its `name` matches. Checked in real sessions: hidden while do-it is enabled, restored after it is disabled.
 
 ## 2.2.0 — 2026-11-07
 
