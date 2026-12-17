@@ -58,3 +58,12 @@ test('OH-03 grep gate: no shipped file writes an old prefix', () => {
   }
   assert.deepEqual(bad, []);
 });
+
+test('OH-A5 DO_IT_PROJECT_DIR set to a non-git parent: cwd inside a repo under it wins (no --repo, no host project passed as project)', () => {
+  const parent = mk(); const repo = path.join(parent, 'repo'); fs.mkdirSync(repo);
+  spawnSync('git', ['init', '-q'], { cwd: repo, env: ENV });
+  const r = spawnSync(process.execPath, [CP, 'stage', 'build', '--kind', 'state'], { cwd: repo, encoding: 'utf8', env: { ...ENV, DO_IT_PROJECT_DIR: parent } });
+  assert.equal(r.stdout.trim(), path.join(repo, '.do-it', 'build', 'state'));
+  const l = spawnSync(process.execPath, [CP, 'ledger'], { cwd: repo, encoding: 'utf8', env: { ...ENV, DO_IT_PROJECT_DIR: parent } });
+  assert.equal(l.stdout.trim(), path.join(repo, '.agents', 'history'));
+});

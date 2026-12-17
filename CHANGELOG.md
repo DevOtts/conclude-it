@@ -9,7 +9,9 @@ Minor release: the do-it "one home" layout (do-it 1.2.0, one-home CONTRACT v1.0)
 
 ### Added
 - `plugins/conclude-it/lib/do-it-paths.mjs`: the do-it-paths resolver, vendored byte-identical from do-it
-  `core/paths/do-it-paths.mjs` (commit e83e1c5, module 1.0.0). Golden vectors and runner in `tests/paths/`;
+  `core/paths/do-it-paths.mjs` (commit 12385e2, module 1.3.0; A5: `DO_IT_PROJECT_DIR` yields to the repository the working
+  directory is in). conclude-it never forwards the host's project dir as the explicit project: `--repo` / `--root` are
+  the user-named repo, and the default is the working directory. Notices use `stageNotice()`. Golden vectors and runner in `tests/paths/`;
   a test pins the sha256 of all three files.
 - `scripts/ledger.mjs convert [--dry-run] [--root PROJECT | --ledger DIR] [--json]` (zero dependencies; also
   `convert()` for do-it migrate). Backfills `type: Session Card` and `title` (first `# ` heading, else `session`,
