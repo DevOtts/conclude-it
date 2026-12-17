@@ -17,7 +17,7 @@ description: >-
   "/conclude-it", "conclude", "exit", "close this session", "wrap up and exit",
   "I'm done for now", "end session", "clean up before I leave", "ship it and close",
   or "is it safe to exit". It prepares the quit; the user types it.
-version: 2.3.1
+version: 2.4.0
 license: MIT
 author: DevOtts
 author_url: https://github.com/DevOtts
@@ -59,7 +59,8 @@ below.
 Before the first close in a repo, resolve five facts. They are **per-repo
 memory, saved inside the repo** — never global unless the user says so. Look
 for the block `## conclude-it — project setup` in `CLAUDE.md` → `AGENTS.md` →
-`.conclude-it/config.md`; found (or derivable from existing agent
+`.do-it/conclude/config.md` (projects not yet migrated keep their old folder, e.g.
+`.conclude-it/`, until `do-it migrate`; the scripts pick the right one); found (or derivable from existing agent
 instructions) → use silently. Missing → **detect first** (candidate docs
 folders, `*deploy*`/`*debrief*` skills, vault signals), then ask ONE batch of
 five questions, each pre-filled with what detection found:
@@ -133,7 +134,9 @@ file is self-contained** — on any other agent, run the steps below as written.
    changed behaviour must show old docs updated or `status: deprecated` — never
    two "current" docs describing two versions of the same feature.
 3. **Ledger card** — a ≤40-line OKR-style card (objective, honest key results,
-   files touched, pointers, next) into `<repo>/.agents/history/` + INDEX row;
+   files touched, pointers, next) into `<repo>/.agents/history/` as an OKF
+   `Session Card`, plus its `index.md` bullet and `log.md` entry (`ledger-card.mjs`;
+   an old `INDEX.md` table is converted once with `ledger.mjs convert`);
    every session gets one, so "which session did X?" stays answerable for ~150
    tokens instead of a transcript distillation.
 4. **Mid-flight check** — background tasks, unmerged/uncommitted work, live

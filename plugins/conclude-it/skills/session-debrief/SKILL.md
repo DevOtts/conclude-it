@@ -34,7 +34,9 @@ more than it saves; say which you chose.
 Do this BEFORE surveying. The debrief is useless if it writes to the wrong place.
 
 0. **Check the conclude-it setup block first** — `## conclude-it — project
-   setup` in `CLAUDE.md` / `AGENTS.md` / `.conclude-it/config.md`. If it
+   setup` in `CLAUDE.md` / `AGENTS.md` / `.do-it/conclude/config.md` (projects not yet
+   migrated keep their old folder, e.g. `.conclude-it/`, until `do-it migrate`; the scripts
+   pick the right one: `conclude-paths.mjs config` in the conclude-it skill folder). If it
    declares `docs_home` (and optionally `second_brain` + scope/notes for Phase
    4), use those and skip to Phase 1.
 1. **Check the project's `CLAUDE.md`** for a `Docs home:` pointer; if declared,
@@ -81,6 +83,28 @@ repos: [<repo>, ...]
 tags: [<topic>, ...]
 ---
 ```
+
+**Debrief notes this skill generates** (a session note, a lessons page or a vault page that
+did not exist before and records what this session learned, rather than a project doc page
+the project's conventions own) carry the OKF profile instead (do-it one-home CONTRACT 7),
+frontmatter from line 1:
+
+```yaml
+---
+type: Debrief
+title: "<what was learned, as a title>"
+description: "<one sentence>"
+tags: [<topic>, ...]
+generated: { by: "conclude-it/<version>", at: "<ISO-8601 UTC>" }
+sources:                       # optional: the ledger card, PRs, pages this note derives from
+  - { id: card, resource: <path of this session's ledger card> }
+x-do-it-run: <run id>          # only inside a do-it run
+---
+```
+
+OKF `status` there is lifecycle only (`draft` / `stable` / `deprecated`; omit it for stable).
+Do not write an OKF `verified:` list on these notes: the `verified: YYYY-MM-DD` date above
+belongs to the project-doc convention (doc-it), not to OKF.
 
 `verified:` is mandatory; `status: current` is **earned** (claims re-verified
 against the live system), not default. Every behavioural claim cites evidence

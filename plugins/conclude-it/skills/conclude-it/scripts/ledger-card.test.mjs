@@ -102,7 +102,7 @@ test('T-A-14 conclude-it on an open card: same filename, status concluded, one I
   assert.equal(res.code, 0, res.err);
   assert.deepEqual(files(), before, 'no second card');
   const card = parseCard(fs.readFileSync(path.join(r.hist, '2026-10-18--alpha-build.md'), 'utf8'));
-  assert.equal(card.fields.status, 'concluded');
+  assert.equal(card.fields['x-conclude-it-outcome'], 'concluded');
   assert.equal(card.fields.implementation, '[alpha]');
   assert.equal(card.fields.session_id, SID);
   assert.equal(card.fields.opened_at, '2026-10-18T09:00:00Z');
@@ -122,7 +122,7 @@ test('T-A-14b shipped + implementation extended with what the session touched', 
   const res = lc(['upgrade', '--repo', r.root, '--session-id', SID, '--status', 'shipped', '--body-file', r.body, '--implementation', 'beta'], r.root);
   assert.equal(res.code, 0, res.err);
   const card = parseCard(fs.readFileSync(path.join(r.hist, '2026-10-18--alpha-build.md'), 'utf8'));
-  assert.equal(card.fields.status, 'shipped');
+  assert.equal(card.fields['x-conclude-it-outcome'], 'shipped');
   assert.equal(card.fields.implementation, '[alpha, beta]');
   assert.match(res.err, /beta.*missing or invalid; ended_at not set/);
 });
@@ -134,7 +134,10 @@ test('T-A-15 no open card: card written as before; implementation only if deriva
   assert.equal(res.code, 0, res.err);
   const text = fs.readFileSync(path.join(r.hist, '2026-10-18--quick-fix.md'), 'utf8');
   assert.doesNotMatch(text, /^implementation:/m);
-  assert.deepEqual(parseCard(text).order, ['session', 'alias', 'session_id', 'project', 'cwd', 'date', 'status', 'tags']);
+  assert.deepEqual(parseCard(text).order, ['type', 'title', 'description', 'session', 'alias', 'session_id', 'project', 'cwd', 'date', 'x-conclude-it-outcome', 'tags', 'generated']);
+  assert.equal(parseCard(text).fields.type, 'Session Card');
+  assert.equal(parseCard(text).fields.title, '"quick-fix"');
+  assert.match(parseCard(text).fields.generated, /^\{ by: "conclude-it\/\d+\.\d+\.\d+", at: "\d{4}-\d\d-\d\dT[\d:]+Z" \}$/);
   const idx = r.index();
   assert.ok(idx.endsWith(before.slice(before.indexOf('| 2026-09-01'))));
   assert.match(idx, /\|---\|---\|---\|---\|---\|---\|---\|\n\| 2026-10-18 \| alias-a \| repo \| \[quick-fix\]\(alias-a\/2026-10-18--quick-fix\.md\) \| concluded \| fix \|/);
@@ -241,7 +244,7 @@ test('ADV-LC-01 killed after the card temp write: open card + INDEX byte-identic
   const again = lc(['upgrade', '--repo', r.root, '--session-id', SID, '--status', 'concluded', '--body-file', r.body], r.root);
   assert.equal(again.code, 0, again.err);
   assert.ok(Date.now() - t0 < 5000);
-  assert.equal(parseCard(fs.readFileSync(CARD(r), 'utf8')).fields.status, 'concluded');
+  assert.equal(parseCard(fs.readFileSync(CARD(r), 'utf8')).fields['x-conclude-it-outcome'], 'concluded');
   assert.equal(sessionCellRows(r.index(), 'alias-a/2026-10-18--alpha-build.md').length, 1);
   assert.ok(r.status().sessions[0].ended_at);
   assert.deepEqual(residueIn(path.join(r.root, '.agents')), []);
@@ -260,9 +263,10 @@ test('ADV-LC-02 open card without implementation, BOM + CRLF, stray colons, junk
   assert.equal(res.code, 0, res.err);
   assert.deepEqual(fs.readdirSync(r.hist).sort(), before);
   const c = parseCard(fs.readFileSync(CARD(r), 'utf8'));
-  assert.equal(c.fields.status, 'shipped');
+  assert.equal(c.fields['x-conclude-it-outcome'], 'shipped');
   assert.equal(c.fields.implementation, '[alpha]');
-  assert.equal(c.order[c.order.indexOf('status') + 1], 'implementation');
+  assert.equal(c.order[c.order.indexOf('x-conclude-it-outcome') + 1], 'implementation');
+  assert.equal(c.fields.type, 'Session Card');
   assert.equal(c.fields.cwd, 'C:\\w:x');
   assert.equal(sessionCellRows(r.index(), 'alias-a/2026-10-18--alpha-build.md').length, 1);
 });
@@ -302,7 +306,7 @@ test('ADV-LC-05 newlines in --tags cannot forge header fields; traversal in alia
   const res = lc(['upgrade', '--repo', r.root, '--session-id', SID, '--status', 'concluded', '--body-file', r.body, '--tags', 'a\nstatus: open\nimplementation: [evil]'], r.root);
   assert.equal(res.code, 0, res.err);
   const c = parseCard(fs.readFileSync(CARD(r), 'utf8'));
-  assert.equal(c.fields.status, 'concluded');
+  assert.equal(c.fields['x-conclude-it-outcome'], 'concluded');
   assert.equal(c.fields.implementation, '[alpha]');
   const n = mkRepo({ open: false, sessions: [] });
   const base = ['upgrade', '--repo', n.root, '--session-id', 's-x', '--status', 'concluded', '--body-file', n.body, '--date', '2026-10-18'];
@@ -326,7 +330,7 @@ test('ADV-LC-06 parallel upgrades of 6 open cards: all concluded, one row each, 
   const rs = await Promise.all(ids.map((id) => lcAsync(['upgrade', '--repo', r.root, '--session-id', id, '--status', 'concluded', '--body-file', r.body], r.root)));
   for (const x of rs) assert.equal(x.code, 0, x.err);
   for (const id of ids) {
-    assert.equal(parseCard(fs.readFileSync(path.join(r.hist, `2026-10-18--alpha-${id}.md`), 'utf8')).fields.status, 'concluded');
+    assert.equal(parseCard(fs.readFileSync(path.join(r.hist, `2026-10-18--alpha-${id}.md`), 'utf8')).fields['x-conclude-it-outcome'], 'concluded');
     const rows = sessionCellRows(r.index(), `alias-a/2026-10-18--alpha-${id}.md`);
     assert.equal(rows.length, 1, id);
     assert.match(rows[0], /\| concluded \|/);
@@ -346,5 +350,5 @@ test('ADV-LC-07 a closed (frozen) status.json: the card upgrades, status.json is
   assert.equal(res.code, 0, res.err);
   assert.match(res.err, /closed; ended_at left as is/);
   assert.deepEqual(fs.readFileSync(f), before);
-  assert.equal(parseCard(fs.readFileSync(CARD(r), 'utf8')).fields.status, 'concluded');
+  assert.equal(parseCard(fs.readFileSync(CARD(r), 'utf8')).fields['x-conclude-it-outcome'], 'concluded');
 });

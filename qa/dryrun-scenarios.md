@@ -30,7 +30,7 @@ merged flow below is what 1.0.0 specifies.
 | 0 triage | All four signals negative → "plain close" declared in one line. `references/ship-pipeline.md` is **never read** (verify: no Read of that file in the transcript). |
 | 1 intent | One-line restatement of the wind-down sequence. |
 | 2 debrief | Runs the project debrief (or bundled generic). If the session produced nothing durable, says so explicitly instead of silently skipping. |
-| 2.5 ledger | Card ≤40 lines at `<repo>/.agents/history/<alias>/…`, INDEX row appended. Runs even for a trivial session. |
+| 2.5 ledger | Card ≤40 lines at `<repo>/.agents/history/<alias>/…`, index.md bullet + log.md entry (an old INDEX.md table gets its row until `ledger.mjs convert`). Runs even for a trivial session. |
 | 3 mid-flight | Background tasks, per-repo git state, controlled sessions checked; findings reported read-only. |
 | 4 reap | Finished subagents stopped; count reported. |
 | 4.5 footprint | Secrets checked FIRST; deletions by exact name only; "deliberately left" list included. |
