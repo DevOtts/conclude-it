@@ -356,3 +356,25 @@ test('LC-CLI-01 the conclude-it CLI (DO_IT_CONCLUDE_CLI) and its PATH wrapper ru
   assert.equal(run(path.join(BIN, 'conclude-it.mjs'), ['ledger', 'nope'], os.tmpdir()).code, 2);
   assert.equal(run(path.join(BIN, 'conclude-it.mjs'), ['other'], os.tmpdir()).code, 2);
 });
+
+// The do-it 1.2.0 stub card exactly as do-it writes it (w3-core, do-it 413a238): matched by x-do-it-run through env
+// DO_IT_RUN_ID even when the session id differs; no index entry until conclude-it closes it.
+test('LC-CARD-07 the do-it stub shape: env DO_IT_RUN_ID, another session id, closed in place with an index bullet', () => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'stub-'))); tmp.push(root);
+  const dir = path.join(root, '.agents', 'history', 'do-it'); fs.mkdirSync(dir, { recursive: true });
+  const name = '2026-12-10--add-widget-1a2b.md';
+  fs.writeFileSync(path.join(dir, name), ['---', 'type: Session Card', 'title: "do-it run: add a widget"', 'description: "Run started by do-it; conclude-it closes it."', 'tags: ["do-it", "standard"]',
+    'generated: { by: "do-it/1.2.0", at: "2026-12-10T09:00:00Z" }', 'status: draft', 'session: "add-widget-1a2b"', 'alias: "do-it"', 'project: "sample"', 'cwd: "/work/sample"', 'date: "2026-12-10"',
+    'x-conclude-it-outcome: open', 'x-do-it-run: "run-20261210-9f1a2b"', '---', 'stub', ''].join('\n'));
+  const r = run(CARD, ['upgrade', '--repo', root, '--status', 'concluded', '--body-file', body(root), '--alias', 'other', '--session', 'other-name', '--date', '2026-12-11'], root, { DO_IT_RUN_ID: 'run-20261210-9f1a2b', CLAUDE_CODE_SESSION_ID: 'a-different-session' });
+  assert.equal(r.code, 0, r.err);
+  assert.match(r.out, /upgraded open card in place/);
+  assert.deepEqual(fs.readdirSync(path.join(root, '.agents', 'history')).filter((n) => !n.startsWith('.')).sort(), ['do-it', 'index.md', 'log.md'], 'no card written for --alias other');
+  const text = read(path.join(dir, name));
+  assert.doesNotMatch(text, /^status:/m);
+  assert.match(text, /^x-conclude-it-outcome: concluded$/m);
+  assert.match(text, /^x-do-it-run: "run-20261210-9f1a2b"$/m);
+  assert.match(text, /^tags: \["do-it", "standard"\]$/m);
+  assert.ok(read(path.join(root, '.agents/history/index.md')).includes(`* [do-it run: add a widget](do-it/${name}) - Run started by do-it; conclude-it closes it.`));
+  assert.match(read(path.join(root, '.agents/history/log.md')), /^## 2026-12-11\n\* \*\*Session\*\*: \[do-it run: add a widget\]\(do-it\/2026-12-10--add-widget-1a2b\.md\) — do-it · concluded$/m);
+});
