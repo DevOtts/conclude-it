@@ -378,3 +378,21 @@ test('LC-CARD-07 the do-it stub shape: env DO_IT_RUN_ID, another session id, clo
   assert.ok(read(path.join(root, '.agents/history/index.md')).includes(`* [do-it run: add a widget](do-it/${name}) - Run started by do-it; conclude-it closes it.`));
   assert.match(read(path.join(root, '.agents/history/log.md')), /^## 2026-12-11\n\* \*\*Session\*\*: \[do-it run: add a widget\]\(do-it\/2026-12-10--add-widget-1a2b\.md\) — do-it · concluded$/m);
 });
+
+// Real ledgers hold cards whose frontmatter has an unquoted value with ": " (invalid YAML) on a key convert does not
+// own. Convert still adds type + title line by line, leaves that line byte-identical, warns, and exits 0.
+test('LC-CONV-07 a card with an invalid-YAML line on another key: backfilled, the line untouched, a warning, exit 0', () => {
+  const { root, hist } = mkProject();
+  const bad = 'session: closeout-orchestrator (second run: weekly-drain)';
+  const src = ['---', bad, 'alias: gamma', 'session_id: 00000000-0000-0000-0000-000000000009', 'date: 2026-09-25', 'status: concluded', 'tags: [drain]', '---', 'body', ''].join('\n');
+  fs.writeFileSync(path.join(hist, 'gamma', '2026-09-25--bad-yaml.md'), src);
+  const dry = run(LEDGER, ['convert', '--dry-run', '--root', root], root);
+  assert.equal(dry.code, 0, dry.err);
+  assert.match(dry.out, /warning: gamma\/2026-09-25--bad-yaml\.md: frontmatter line \d+ \(session\): unquoted value contains ": ", YAML parsers reject it \(left as is\)/);
+  const r = run(LEDGER, ['convert', '--root', root], root);
+  assert.equal(r.code, 0, r.err);
+  const text = read(path.join(hist, 'gamma/2026-09-25--bad-yaml.md'));
+  assert.equal(text, ['---', 'type: Session Card', 'title: "closeout-orchestrator (second run: weekly-drain)"', bad, 'alias: gamma', 'session_id: 00000000-0000-0000-0000-000000000009', 'date: 2026-09-25', 'x-conclude-it-outcome: concluded', 'tags: [drain]', '---', 'body', ''].join('\n'));
+  assert.ok(read(path.join(hist, 'index.md')).includes('](gamma/2026-09-25--bad-yaml.md)'));
+  assert.equal(run(LEDGER, ['convert', '--root', root], root).code, 0, 'idempotent on the bad card too');
+});
