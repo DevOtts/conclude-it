@@ -1,0 +1,3 @@
+#!/bin/sh
+# conclude-it CLI wrapper (same argv as conclude-it.mjs). Authored by DevOtts (https://github.com/DevOtts).
+exec node "$(dirname "$0")/conclude-it.mjs" "$@"

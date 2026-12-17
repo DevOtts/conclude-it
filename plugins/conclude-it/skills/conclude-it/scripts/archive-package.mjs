@@ -38,6 +38,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { close as guardedClose, resolveStatusWrite, readRegular, regularFile, present, Unreadable } from './ledger-card.mjs';
 import { locateDocIt, skipLine, docIt } from './docit-locate.mjs';
+import { okfHeader } from './ledger.mjs';
 
 class Outcome extends Error { constructor(kind, msg, code = 1) { super(`${kind}: ${msg}`); this.kind = kind; this.exitCode = code; } }
 const nonEmpty = (v) => typeof v === 'string' && v.trim() !== '';
@@ -409,7 +410,10 @@ export function archive(flags, env = process.env) {
     const rows = readRows(flags['closeout-rows']);
     const t = docIt(cli, ['template', 'closeout'], { env });
     if (t.code !== 0) throw new Outcome('DENIED', `doc-it template closeout failed: ${t.err.trim()}; nothing moved`);
-    const text = fillTemplate(t.out, { name: pkg.name, date: flags.date || new Date().toISOString().slice(0, 10), by: flags.by || 'conclude-it', rows }) + ownerRecord(noted, flags['owner-note']) + shallowNote;
+    let text = fillTemplate(t.out, { name: pkg.name, date: flags.date || new Date().toISOString().slice(0, 10), by: flags.by || 'conclude-it', rows }) + ownerRecord(noted, flags['owner-note']) + shallowNote;
+    // OKF profile (do-it one-home CONTRACT 7) on the CLOSEOUT this script generates; a template that already starts
+    // with frontmatter is left as doc-it wrote it. Hand-written CLOSEOUTs are never stamped.
+    if (!/^\uFEFF?---\r?\n/.test(text)) text = okfHeader({ type: 'Archive Closeout', title: `CLOSEOUT: ${pkg.name}`, description: `How every piece of ${pkg.name} ended (shipped, dropped or carried), written when the package was archived.`, tags: ['closeout', 'archive', pkg.name] }, env) + text;
     // Lint before it lands, so a refused CLOSEOUT leaves the package untouched.
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'closeout-'));
     const tmp = path.join(tmpDir, 'CLOSEOUT.md');

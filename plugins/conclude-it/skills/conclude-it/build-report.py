@@ -26,12 +26,15 @@ title/output):
         "rename_html": "→ <code>done-*</code>",           // optional right-side chip
         "body_html": "<p>…what happened…</p>",
         "test_html": "<ul><li>…user-performable check…</li></ul>",  // optional
-        "embeds": [{"path": ".taskstate/x/FINAL-REPORT.md", "label": "Full report"}]
+        "embeds": [{"path": ".do-it/build/reports/x/FINAL-REPORT.md", "label": "Full report"}]
        }]},
     {"html": "<p class=\"sub\">free-form footer note</p>"}
   ]
 }
-Paths in "embeds" are resolved relative to the manifest's directory, then CWD.
+Paths in "embeds" are resolved relative to the manifest's directory, then CWD. A path under a pre-one-home
+folder (e.g. the legacy build state or reports folder) also resolves to its `.do-it/<stage>/...` home after
+`do-it migrate`, and a `.do-it/...` path resolves to the legacy folder in a project not yet migrated.
+An embedded report's OKF frontmatter block is not rendered (the card label names the file).
 """
 import json, os, sys, html, subprocess
 
@@ -44,12 +47,48 @@ def die(msg):
     sys.exit(1)
 
 
+# do-it one-home (CONTRACT 3): old prefix <-> new prefix, so an embed path resolves before and after the move.
+PREFIX_MOVES = [
+    (".taskstate/", ".do-it/build/state/"),  # legacy folder, read fallback only
+    (".build-it-reports/", ".do-it/build/reports/"),  # legacy folder, read fallback only
+    (".fable-it-reports/", ".do-it/build/reports/"),  # legacy folder, read fallback only
+    (".plan-it/", ".do-it/plan/"),  # legacy folder, read fallback only
+    (".review-it/", ".do-it/review/state/"),  # legacy folder, read fallback only
+    (".deploy-it/", ".do-it/deploy/"),  # legacy folder, read fallback only
+    (".conclude-it/", ".do-it/conclude/"),  # legacy folder, read fallback only
+]
+
+
+def path_candidates(path):
+    """The path as given, then its other-layout twins (old prefix <-> .do-it/ prefix)."""
+    out = [path]
+    norm = path[2:] if path.startswith("./") else path
+    for old, new in PREFIX_MOVES:
+        if norm.startswith(old):
+            out.append(new + norm[len(old):])
+        elif norm.startswith(new):
+            out.append(old + norm[len(new):])
+    return out
+
+
+def strip_frontmatter(content):
+    """Drop a leading YAML frontmatter block (OKF profile) so the embed renders only the body."""
+    text = content[1:] if content.startswith("\ufeff") else content
+    lines = text.split("\n")
+    if lines and lines[0].rstrip("\r") == "---":
+        for i in range(1, len(lines)):
+            if lines[i].rstrip("\r") == "---":
+                return "\n".join(lines[i + 1:]).lstrip("\r\n")
+    return content
+
+
 def read_embed(path, bases):
     for base in bases:
-        p = os.path.join(base, path)
-        if os.path.isfile(p):
-            content = open(p, encoding="utf-8").read()
-            return content.replace("</script", "<\\/script")
+        for cand in path_candidates(path):
+            p = os.path.join(base, cand)
+            if os.path.isfile(p):
+                content = strip_frontmatter(open(p, encoding="utf-8").read())
+                return content.replace("</script", "<\\/script")
     return None
 
 
