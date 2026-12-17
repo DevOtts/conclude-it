@@ -429,11 +429,9 @@ export function applyConvert(plan) {
   const dir = plan.dir; const done = [];
   withLockSync(path.join(dir, '.ledger.lock'), () => {
     const bak = path.join(dir, '.INDEX.md.pre-convert');
-    for (const c of plan.cards) {
-      const abs = path.join(dir, c.rel);
-      if (fs.readFileSync(abs, 'utf8') !== c.before) throw new Fail(`${c.rel} changed while converting; re-run`);
-      writeAtomic(abs, c.after); done.push(`card ${c.rel}: ${c.changes.join(' ')}`);
-    }
+    // Check every card before the first write, so a refusal writes nothing.
+    for (const c of plan.cards) if (fs.readFileSync(path.join(dir, c.rel), 'utf8') !== c.before) throw new Fail(`${c.rel} changed while converting; re-run (nothing written)`);
+    for (const c of plan.cards) { writeAtomic(path.join(dir, c.rel), c.after); done.push(`card ${c.rel}: ${c.changes.join(' ')}`); }
     if (plan.index) {
       if (plan.rename) {
         // INDEX.md -> index.md through a temp name, so a case-insensitive filesystem (and git) see the new case.
@@ -493,7 +491,7 @@ export function main(argv = process.argv.slice(2), env = process.env) {
     }
     if (pos[0] !== 'convert' || pos.length > 1) throw new Fail('usage: ledger convert [--dry-run] [--root PROJECT | --ledger DIR] [--json]', 2);
     if (flags.root && flags.ledger) throw new Fail('--root and --ledger are exclusive', 2);
-    const r = convert({ root: flags.root, ledger: flags.ledger, dryRun: flags['dry-run'], env });
+    let r; try { r = convert({ root: flags.root, ledger: flags.ledger, dryRun: flags['dry-run'], env }); } catch (e) { if (e instanceof Fail) throw e; throw new Fail(`convert failed: ${e.message}`, 1); }
     if (flags.json) process.stdout.write(`${JSON.stringify({ dir: r.dir, code: r.code, dry_run: flags['dry-run'], stats: r.plan?.stats || null, lines: r.lines }, null, 2)}\n`);
     else for (const l of r.lines) process.stdout.write(`${l}\n`);
     return r.code;

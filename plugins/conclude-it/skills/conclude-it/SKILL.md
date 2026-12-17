@@ -256,6 +256,7 @@ node "$L" upgrade --repo <repo root> --status concluded|shipped --body-file <bod
    `status` to `x-conclude-it-outcome` (other lines and the body byte-identical), and turns
    the table into `index.md` + `log.md` without dropping a row. Idempotent; `--ledger <dir>`
    converts the vault mirror tier. A new ledger starts as `index.md` + `log.md` directly.
+   `do-it migrate` touches `.agents/` only through its explicit `--ledger` step, which runs this convert (`node <plugin>/bin/conclude-it.mjs ledger convert --root <main checkout> [--dry-run]`, the file do-it finds through `DO_IT_CONCLUDE_CLI`, or `conclude-it` on PATH); every other migrate step leaves the ledger alone.
 
 The card lives in the PRIMARY repo's ledger if the session spanned several repos.
 The card is a pointer + outcome summary, NOT a second debrief.
