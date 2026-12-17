@@ -21,6 +21,9 @@ Minor release: the do-it "one home" layout (do-it 1.2.0, one-home CONTRACT v1.0)
   `# Undated`) and `log.md` (`## YYYY-MM-DD`, newest first). `INDEX.md` -> `index.md` goes through a temp name
   (`git mv` when tracked), and an interrupted rename is completed by the next run. Idempotent; `--dry-run` writes
   nothing (no lock, no temp file). Reports cards whose frontmatter a YAML parser will reject (left as is).
+- `plugins/conclude-it/bin/conclude-it.mjs` (and the `bin/conclude-it` shell wrapper): `conclude-it ledger convert --root R [--dry-run]`,
+  the entry point do-it migrate calls through `DO_IT_CONCLUDE_CLI` (exit 0 = converted or already converted; any
+  other exit = failed, nothing written). `do-it migrate` touches `.agents/` only through its explicit `--ledger` step.
 - `scripts/conclude-paths.mjs config|stage|ledger|home`: prints where conclude-it reads and writes in a project.
 - `ledger-card upgrade --do-it-run RUN_ID` (or env `DO_IT_RUN_ID`) finds a do-it run's stub card by
   `x-do-it-run`; `--mirror DIR` writes the card and the index/log of the vault mirror tier; `--title`, `--outcome`.
@@ -43,6 +46,9 @@ Minor release: the do-it "one home" layout (do-it 1.2.0, one-home CONTRACT v1.0)
   report's OKF frontmatter is not rendered.
 - SKILL.md files, `references/ship-pipeline.md`, README ("Where files go") and `qa/dryrun-scenarios.md` name the
   new paths.
+
+- `resolveStatusWrite` no longer guesses a developer checkout path: `DOIT_STATUS_WRITE`, an installed build-it, or a
+  `status-write.mjs` on PATH. Test fixtures use invented aliases and names only.
 
 ### Tests
 - `tests/ledger/` (anonymised fixture shaped like a real ledger: unsorted rows, an escaped pipe, a short and an

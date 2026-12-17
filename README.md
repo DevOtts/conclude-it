@@ -322,6 +322,8 @@ node <plugin>/skills/conclude-it/scripts/ledger.mjs convert --root <repo>       
 node <plugin>/skills/conclude-it/scripts/ledger.mjs convert --ledger <vault tier dir>  # the global mirror
 ```
 
+`do-it migrate` touches `.agents/` only through its explicit `--ledger` step, which runs this convert (`node <plugin>/bin/conclude-it.mjs ledger convert --root <main checkout> [--dry-run]`, the file do-it finds through `DO_IT_CONCLUDE_CLI`, or `conclude-it` on PATH); every other migrate step leaves the ledger alone.
+
 Every Markdown file conclude-it generates (ledger cards, `index.md`, CLOSEOUTs, debrief notes, a Markdown conclude report)
 carries the OKF frontmatter profile (`type`, `title`, `description`, `tags`, `generated`;
 family keys as `x-conclude-it-*`; the ledger outcome is `x-conclude-it-outcome`).

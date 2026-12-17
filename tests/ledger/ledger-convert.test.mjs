@@ -340,3 +340,19 @@ test('LC-CARD-06 an open card found by a quoted session_id and a quoted "open" o
   assert.match(r.out, /upgraded open card in place/);
   assert.equal(fs.readdirSync(path.join(hist, 'alpha')).filter((f) => f.includes('--q')).length, 1);
 });
+
+// do-it migrate's interface: `node $DO_IT_CONCLUDE_CLI ledger convert --root <main checkout> [--dry-run]`, or the
+// `conclude-it` executable on PATH with the same argv. Exit 0 = converted or already converted.
+test('LC-CLI-01 the conclude-it CLI (DO_IT_CONCLUDE_CLI) and its PATH wrapper run ledger convert', () => {
+  const BIN = path.resolve(HERE, '../../plugins/conclude-it/bin');
+  const { root, hist } = mkProject();
+  const before = snapshot(root);
+  const dry = run(path.join(BIN, 'conclude-it.mjs'), ['ledger', 'convert', '--root', root, '--dry-run'], os.tmpdir());
+  assert.equal(dry.code, 0, dry.err); assert.deepEqual(snapshot(root), before);
+  const sh = spawnSync('conclude-it', ['ledger', 'convert', '--root', root], { encoding: 'utf8', env: { ...ENV, PATH: `${BIN}${path.delimiter}${ENV.PATH}` } });
+  assert.equal(sh.status, 0, sh.stderr);
+  assert.ok(fs.readdirSync(hist).includes('index.md'));
+  assert.equal(run(path.join(BIN, 'conclude-it.mjs'), ['ledger', 'convert', '--root', root], os.tmpdir()).code, 0, 'already converted: exit 0');
+  assert.equal(run(path.join(BIN, 'conclude-it.mjs'), ['ledger', 'nope'], os.tmpdir()).code, 2);
+  assert.equal(run(path.join(BIN, 'conclude-it.mjs'), ['other'], os.tmpdir()).code, 2);
+});

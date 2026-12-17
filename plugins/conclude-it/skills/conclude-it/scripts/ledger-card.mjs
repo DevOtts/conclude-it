@@ -233,9 +233,9 @@ export function resolveStatusWrite(env = process.env) {
     for (const m of mkts) { const b = path.join(cache, m, 'build-it'); let vs = []; try { vs = fs.readdirSync(b); } catch { continue; } for (const v of vs) { const p = path.join(b, v, 'scripts', 'status', 'status-write.mjs'); if (fs.existsSync(p)) found.push({ v, p }); } }
   }
   if (found.length) return found.sort((a, b) => cmpVer(a.v, b.v)).pop().p;
-  const dev = path.join(home, 'Workspace', 'Devotts', 'build-it', 'plugins', 'build-it', 'scripts', 'status', 'status-write.mjs');
-  if (fs.existsSync(dev)) return dev;
-  throw new Fail('status-write.mjs not found (install build-it or set DOIT_STATUS_WRITE)', 4);
+  // Last: a status-write.mjs on PATH (no developer checkout path is guessed).
+  for (const d of String(env.PATH || '').split(path.delimiter).filter(Boolean)) { const p = path.join(d, 'status-write.mjs'); if (fs.existsSync(p)) return p; }
+  throw new Fail('status-write.mjs not found (install build-it, set DOIT_STATUS_WRITE, or put status-write.mjs on PATH)', 4);
 }
 const writer = (w, args, cwd) => spawnSync(process.execPath, [w, ...args], { encoding: 'utf8', cwd });
 
