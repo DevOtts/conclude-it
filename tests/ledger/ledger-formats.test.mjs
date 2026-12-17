@@ -294,3 +294,25 @@ test('LF-07 okf-lint: converted prefixed, list and repaired ledgers have no OKF 
     assert.deepEqual(errors, []);
   }
 });
+
+test('LF-08 a summary that quotes another card never claims it (table row and bold list item)', () => {
+  const cards = { 'north/2026-03-03--one.md': card('one', 'north', '2026-03-03'), 'north/2026-03-04--two.md': card('two', 'north', '2026-03-04') };
+  const text = ['# Index', '', '| Date | Alias | Project | Session | Status | Tags | Summary |', '|---|---|---|---|---|---|---|',
+    '| 2026-03-03 | north | app-a | [one](north/2026-03-03--one.md) | done | t | One |',
+    '| 2026-03-05 | north | app-a | follow-up | done | t | continues [one](north/2026-03-03--one.md) |',
+    '- **two** (2026-03-04, app-a) — builds on [one](north/2026-03-03--one.md). [card](north/2026-03-04--two.md)',
+    ''].join('\n');
+  const t = parseIndexTable(text);
+  assert.equal(t.rows[1].link, null, 'the quoted link is not the row link');
+  assert.equal(t.rows[2].link, 'north/2026-03-04--two.md');
+  const { root, hist } = mk(cards);
+  fs.writeFileSync(path.join(hist, 'INDEX.md'), text);
+  const r = convert({ root, env: ENV });
+  assert.equal(r.code, 0, r.lines.join('\n'));
+  assert.equal(r.plan.stats.duplicateRows, 0);
+  const idx = read(path.join(hist, 'index.md'));
+  assertOneBulletPerCard(idx, Object.keys(cards));
+  assert.match(idx, /^\* \[one\]\(north\/2026-03-03--one\.md\) - One$/m);
+  assert.match(idx, /^\* follow-up - continues \[one\]\(north\/2026-03-03--one\.md\)$/m, 'kept as its own link-less bullet');
+  assert.match(idx, /^\* \[two\]\(north\/2026-03-04--two\.md\) - builds on \[one\]\(north\/2026-03-03--one\.md\)\.$/m);
+});
