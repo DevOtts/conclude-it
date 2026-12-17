@@ -440,6 +440,23 @@ ask for a link:
    (fix manifest, rebuild). Open it in the browser, hand the user the path, and
    commit it with the closeout if it lives in a tracked docs tree.
 
+When the report is kept as Markdown instead (no Python, or the user asks for a `.md`
+next to the HTML), save it as `CONCLUDE_REPORT.md` in the same folder with the OKF
+frontmatter profile on line 1:
+
+```yaml
+---
+type: Conclude Report
+title: "Conclude report: <epic>"
+description: "<one sentence: what shipped and whether it is prod-verified>"
+tags: [conclude, <epic>]
+generated: { by: "conclude-it/<version>", at: "<ISO-8601 UTC>" }
+sources:
+  - { id: card, resource: <path of this session's ledger card> }
+x-do-it-run: <run id>        # only inside a do-it run
+---
+```
+
 Plain closes skip this step — the Step 6 verdict is enough.
 
 ## Step 6 — Verdict

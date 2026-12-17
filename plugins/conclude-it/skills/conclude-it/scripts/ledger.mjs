@@ -351,7 +351,11 @@ function walk(root) {
   rec(root);
   return out;
 }
-const normLink = (l) => { if (!l || /^[a-z][a-z0-9+.-]*:/i.test(l)) return null; let s = l.split('#')[0]; try { s = decodeURI(s); } catch { /* keep */ } return path.posix.normalize(s.replace(/^\/+/, '')); };
+// A link target compared by its decoded path, so `a%2Bb.md` and `a+b.md` are the same card.
+const normLink = (l) => { if (!l || /^[a-z][a-z0-9+.-]*:/i.test(l)) return null; const s = l.split('#')[0].replace(/^\/+/, '').split('/').map((x) => { try { return decodeURIComponent(x); } catch { return x; } }).join('/'); return path.posix.normalize(s); };
+// A bundle path as a Markdown link target: every segment percent-encoded, parentheses included (a bare `(` or `)`
+// would end the link).
+export const linkOf = (rel) => rel.split('/').map((x) => encodeURIComponent(x).replace(/[()'!*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)).join('/');
 
 // ---------- convert ----------
 export function resolveLedger({ root, ledger, env = process.env } = {}) {
@@ -387,10 +391,10 @@ export function planConvert(dir) {
   }
   // 2. index entries: one per INDEX row (no row dropped), then one per card no row links to
   const rowEntries = table.rows.map((r) => ({ date: unesc(r.date), titleRaw: r.title || '(untitled)', link: r.link, description: unesc(r.summary), alias: unesc(r.alias), outcome: unesc(r.status) }));
-  const existing = indexLinks(okfText);
-  const cardEntries = [...cardInfo.entries()].filter(([rel]) => !linked.has(rel)).map(([rel, c]) => ({ date: c.date, title: c.title, link: rel.split('/').map(encodeURIComponent).join('/'), description: c.description, alias: c.alias, outcome: c.outcome }));
+  const existing = new Set([...indexLinks(okfText)].map(normLink));
+  const cardEntries = [...cardInfo.entries()].filter(([rel]) => !linked.has(rel)).map(([rel, c]) => ({ date: c.date, title: c.title, link: linkOf(rel), description: c.description, alias: c.alias, outcome: c.outcome }));
   const missingCards = table.rows.filter((r) => r.link && !cardInfo.has(normLink(r.link))).map((r) => `line ${r.line}: ${r.link}`);
-  plan.stats = { cards: cardInfo.size, cardsChanged: plan.cards.length, rows: table.rows.length, cardsWithoutRow: okfText == null ? cardEntries.length : cardEntries.filter((e) => !existing.has(e.link)).length, rowsWithoutCard: missingCards.length, undatedRows: rowEntries.filter((e) => !dayOf(e.date)).length, notes: table.notes.length, skipped: plan.skipped.length };
+  plan.stats = { cards: cardInfo.size, cardsChanged: plan.cards.length, rows: table.rows.length, cardsWithoutRow: okfText == null ? cardEntries.length : cardEntries.filter((e) => !existing.has(normLink(e.link))).length, rowsWithoutCard: missingCards.length, undatedRows: rowEntries.filter((e) => !dayOf(e.date)).length, notes: table.notes.length, skipped: plan.skipped.length };
   plan.rowsWithoutCard = missingCards;
   const meta = { title: table.title || defaultIndexMeta(null).title, description: table.description || defaultIndexMeta(null).description };
   if (okfText == null) {
@@ -406,7 +410,7 @@ export function planConvert(dir) {
     if (lt !== logText) plan.log = { text: lt, entries: all.filter((e) => dayOf(e.date)).length };
   } else {
     // Already converted: add what is missing (rows of an INDEX.md left beside it, cards with no bullet). Idempotent.
-    const add = [...rowEntries.filter((e) => !e.link || !existing.has(e.link)), ...cardEntries.filter((e) => !existing.has(e.link))];
+    const add = [...rowEntries.filter((e) => !e.link || !existing.has(normLink(e.link))), ...cardEntries.filter((e) => !existing.has(normLink(e.link)))];
     let it = okfText; let lt = logText;
     for (const e of [...add].reverse()) { it = upsertIndexBullet(it, e, meta); lt = addLogEntry(lt, e); }
     if (it !== okfText) plan.index = { from: 'index.md', text: it, entries: add.length };
