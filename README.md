@@ -122,6 +122,11 @@ pipeline, the deterministic `build-report.py` + HTML template machinery, *and*
 the bundled generic `session-debrief`, with slash-command invocation and
 auto-activation. (Skills-CLI alternative: `npx skills add DevOtts/conclude-it -a claude-code`.)
 
+**Slash menu.** If the do-it conductor plugin is also installed
+and enabled, a small `SessionStart` hook hides `/conclude-it` from the `/` menu (do-it offers the same
+stage as `/do-it:conclude`). Without do-it the command stays visible. The hook only edits the
+installed plugin copy; set `IT_COMPANION_MENU=show` or `hide` to force either way.
+
 ### Codex  ·  *OpenAI Codex CLI*
 
 ```sh
