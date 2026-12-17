@@ -3,6 +3,25 @@
 All notable changes to conclude-it are documented here. This project adheres to
 [Semantic Versioning](https://semver.org/).
 
+## 2.3.0 — 2026-12-17
+
+Minor release: a SessionStart hook that keeps the slash menu tidy when the do-it conductor is installed.
+
+### Added
+- `plugins/conclude-it/hooks/menu-visibility.mjs`, registered as a `SessionStart` hook. While the
+  do-it conductor plugin is installed and enabled, it sets `user-invocable: false` on the
+  `conclude-it` skill so the lifecycle stage is not listed twice in the `/` menu (do-it offers it
+  as `/do-it:conclude`). Without do-it it keeps or restores `user-invocable: true`, so a standalone
+  install keeps its `/conclude-it` command. It edits only the installed copy under
+  `<config>/plugins/cache/`, never a dev checkout, never touches the bundled `session-debrief`
+  skill, and never fails the session.
+- Override with `IT_COMPANION_MENU=show|hide` (force the command visible or hidden).
+- Tests: `plugins/conclude-it/hooks/menu-visibility.test.mjs` (10 cases, MV-*), picked up by `npm test`.
+
+### Notes
+- No other behaviour change. The CP-03 archive fixes after 2.2.0 (R4 to R6, ending with the FIFO
+  class) were already listed under 2.2.0 and are unchanged.
+
 ## 2.2.0 — 2026-11-07
 
 Minor release, from do-it 1.1: guarded archive S4 (A1-02, A1-04), Step 0 doc-it audit (A1-03),
