@@ -227,7 +227,7 @@ pre-answered for you to confirm:
    docs structure works; otherwise the bundled generic `session-debrief`.
 
 The answers are saved as a small block **inside the repo** (`CLAUDE.md` /
-`AGENTS.md` / `.conclude-it/config.md`) — per-repo memory, committable,
+`AGENTS.md` / `.do-it/conclude/config.md`) — per-repo memory, committable,
 reviewable. Open a different repo and it asks again *there*; it never writes
 your answers globally unless you explicitly say "save this globally". Every
 later close reads the block silently and gets straight to work.
@@ -287,7 +287,8 @@ restatement of what the agent ran. RED and UNVERIFIED items get their own badges
 with the blocker named. A report that only shows the green half is a fake.
 
 (Outside Claude Code, where the machinery isn't installed, the same report is
-written as markdown with the same honest structure.)
+written as markdown with the same honest structure, starting with the OKF frontmatter
+profile: `type: Conclude Report`, `title`, `description`, `tags`, `generated`.)
 
 ## What's bundled
 
@@ -297,6 +298,35 @@ written as markdown with the same honest structure.)
 | `skills/conclude-it/references/ship-pipeline.md` | The ship leg S0–S7 (loaded only when triage says ship-shaped — plain closes never pay for it) |
 | `skills/conclude-it/build-report.py` + `report-template.html` | Deterministic report machinery — agents author a JSON manifest, never hand-written HTML |
 | `skills/session-debrief/SKILL.md` | Generic end-of-session knowledge capture with the anti-rot promotion rule and the supersession sweep — used when the project has no debrief skill of its own |
+| `skills/conclude-it/scripts/ledger-card.mjs`, `ledger.mjs` | The session-history ledger: write or close a card (incl. a do-it run's stub card), keep `index.md` / `log.md` current, and `ledger.mjs convert` for an old `INDEX.md` ledger |
+| `skills/conclude-it/scripts/conclude-paths.mjs`, `lib/do-it-paths.mjs` | Where each stage keeps its files in a project (the do-it resolver, vendored byte-identical) |
+
+## Where files go
+
+conclude-it follows the do-it "one home" layout (do-it 1.2.0):
+
+| What | Where |
+|---|---|
+| The setup block (when not in `CLAUDE.md` / `AGENTS.md`) | `.do-it/conclude/config.md` |
+| Build run state it reads (`implementation`, evidence it must not sweep) | `.do-it/build/state/` (checkout-local), reports in `.do-it/build/reports/` |
+| Session-history ledger | `.agents/history/` at the main checkout: `<alias>/YYYY-MM-DD--<session>.md` cards, `index.md`, `log.md` (an OKF v0.3 bundle) |
+| CLOSEOUT.md and CONCLUDE_REPORT.html | next to the archived package, `docs/implementation(s)/0-done/<name>/` |
+
+Projects not yet migrated keep their old folder (e.g. `.conclude-it/`, `.taskstate/`) until
+`do-it migrate`; the scripts pick the right one and print one notice per run. A ledger that
+still has the old `INDEX.md` table keeps getting rows until it is converted once:
+
+```
+node <plugin>/skills/conclude-it/scripts/ledger.mjs convert --dry-run --root <repo>   # see the plan
+node <plugin>/skills/conclude-it/scripts/ledger.mjs convert --root <repo>             # apply (idempotent)
+node <plugin>/skills/conclude-it/scripts/ledger.mjs convert --ledger <vault tier dir>  # the global mirror
+```
+
+`do-it migrate` touches `.agents/` only through its explicit `--ledger` step, which runs this convert (`node <plugin>/bin/conclude-it.mjs ledger convert --root <main checkout> [--dry-run]`, the file do-it finds through `DO_IT_CONCLUDE_CLI`, or `conclude-it` on PATH); every other migrate step leaves the ledger alone.
+
+Every Markdown file conclude-it generates (ledger cards, `index.md`, CLOSEOUTs, debrief notes, a Markdown conclude report)
+carries the OKF frontmatter profile (`type`, `title`, `description`, `tags`, `generated`;
+family keys as `x-conclude-it-*`; the ledger outcome is `x-conclude-it-outcome`).
 
 conclude-it conducts, it doesn't reimplement: if your project has its own deploy
 skill, test scripts, debrief, or PM board, those are what run. Pairs naturally

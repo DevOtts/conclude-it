@@ -49,7 +49,7 @@ struggle rather than pre-paying:
 | 0 triage, 1 intent, 6 verdict | Main (needs session context; trivial cost) |
 | Ship pipeline S1–S7 | Its own tiering table (see `references/ship-pipeline.md`) |
 | 2 debrief | The debrief skill's own tiering (e.g. a mid-tier doc-curator) |
-| 2.5 ledger card | Main AUTHORS the card verbatim → ONE small-model subagent does the mechanics (write card, INDEX rows, optional mirror), returns written paths |
+| 2.5 ledger card | Main AUTHORS the card verbatim → ONE small-model subagent runs `ledger-card.mjs upgrade` (card, index.md bullet + log.md entry, optional `--mirror`), returns written paths |
 | 3 mid-flight sweep | small-model subagent for the git sweep across touched repos; background-task + controlled-session checks stay Main (harness-visible only here) |
 | 4 reap | Main (stopping subagents is coordinator-only) |
 | 4.5 footprint sweep | Main decides WHAT it created and owns secret-at-rest removal; a small-model subagent may execute deletions from an exact named list |
@@ -68,7 +68,9 @@ Before the first close in a repo, conclude-it needs five facts. They are
 so. On every invocation, resolve the config first:
 
 1. Look for the block `## conclude-it — project setup` in `CLAUDE.md` →
-   `AGENTS.md` → `.conclude-it/config.md` at the repo root.
+   `AGENTS.md` → `.do-it/conclude/config.md` (the exact file:
+   `node "${CLAUDE_PLUGIN_ROOT}/skills/conclude-it/scripts/conclude-paths.mjs" config --repo <repo root>`).
+   Projects not yet migrated keep their old folder (e.g. `.conclude-it/`) until `do-it migrate`; the scripts pick the right one.
 2. **Found** — or the answers are already derivable from the repo's existing
    agent instructions (a declared docs home, a named deploy/debrief skill) →
    use it silently and continue to Step 0. Opening a different repo/folder
@@ -208,12 +210,13 @@ and say so explicitly rather than silently skipping.
 Write this session's card into the **Session History Ledger** — a token-lean
 catalog future sessions read INSTEAD of distilling transcripts:
 
-- **Primary:** `<repo>/.agents/history/` at the project root (create the folder +
-  a stub INDEX.md on first use).
+- **Primary:** the project's `.agents/history/` at the root of the main checkout
+  (`conclude-paths.mjs ledger --repo <repo root>` prints it; worktrees share it). It is an
+  OKF v0.3 bundle: one card per session, an `index.md` (bundle root) and a `log.md`.
 - **Optional global mirror:** if the setup block declares a global second brain
   (`second_brain_scope: global`) or the user's `CLAUDE.md` declares a global
-  session-history location, copy the card there (per `second_brain_notes`) and
-  append that INDEX row too. Don't invent one.
+  session-history location, pass that folder as `--mirror <dir>`: the same card is copied
+  there and that folder's index and log are updated the same way. Don't invent one.
 
 Unlike the debrief, this runs for EVERY session, even trivial ones (a 3-line card
 is fine) — the catalog's value is completeness ("which session did X?" must
@@ -222,44 +225,59 @@ always be answerable).
 1. **Identify the account alias** if the user runs multiple Claude
    subscriptions/config dirs (derive from `$CLAUDE_CONFIG_DIR`'s basename, e.g.
    `.claude-work` → `work`); else use `default`.
-2. **Write the card** to
-   `<repo>/.agents/history/<alias>/YYYY-MM-DD--<session-name>.md` (≤40 lines):
-   frontmatter (`session`, `alias`, `session_id` from `$CLAUDE_CODE_SESSION_ID`,
-   `project`, `cwd`, `date`, `status`, `tags`) + OKR-style body — **Objective**
+2. **Author the card body** (≤40 lines, OKR-style) into a temp file: **Objective**
    (one sentence), **Key results** (honest: RED/unverified stays RED), **Files
    touched** (key paths + 5-word why), **Pointers** (debrief page / STATUS row /
    PRs), **Next** (deferred items).
-3. **Append one row to `<repo>/.agents/history/INDEX.md`** (newest first, under
-   the header): `| date | alias | project | [name](path) | status | tags |
-   one-line summary |`. One line only — never restructure the index.
-4. **Mirror** (only if a global tier is declared): `cp` the card + append the
-   same INDEX row there. The card lives in the PRIMARY repo's ledger if the
-   session spanned several repos.
-
-The card is a pointer + outcome summary, NOT a second debrief.
-
-**Open cards from `/init-it` (upgrade in place, never a second card).** A session that ran
-`/init-it` already has a card with `status: open` and `implementation: [..]`, plus an INDEX
-row (8-column table with an `Impl` column). Do not hand-write steps 2–3 then: author only
-the card body (Objective / Key results / Files touched / Pointers / Next) into a temp file
-and let the helper write the card and the row:
+3. **Write it with the helper** — never by hand, so the frontmatter, the index and the
+   log stay consistent:
 
 ```
 L=${CLAUDE_PLUGIN_ROOT}/skills/conclude-it/scripts/ledger-card.mjs
 node "$L" upgrade --repo <repo root> --status concluded|shipped --body-file <body.md> \
-  --tags <a,b> --summary "<one line>" [--implementation <names the session touched>] \
-  [--alias <alias> --session <session-name>]     # used only when no open card exists
+  --alias <alias> --session <session-name> --tags <a,b> --summary "<one line>" \
+  [--title "<display title>"] [--implementation <names the session touched>] \
+  [--do-it-run <run id>] [--mirror <global ledger dir>]
 ```
 
-- Finds the open card by `session_id` (`$CLAUDE_CODE_SESSION_ID`). Found: rewrites the
-  same file (status → `concluded`/`shipped`, `implementation` kept and extended), replaces
-  the same INDEX row, and sets `ended_at` for this session in each implementation's
-  `status.json` through build-it's `status-write session end --by conclude-it`.
-- Not found (the session never ran `/init-it`): writes the card exactly as before; it adds
-  `implementation:` only when `--implementation`, `.taskstate/implementation` or the branch
-  name names a folder under `docs/implementations/`, else leaves it out. A legacy INDEX with
-  no `Impl` column gets the legacy 7-cell row, as today.
-- A card without `implementation:` means "unknown", never an error. `status: open` means
+   The card lands at `<ledger>/<alias>/YYYY-MM-DD--<session-name>.md` with the OKF
+   profile: `type: Session Card`, `title`, `description` (the summary), the usual keys
+   (`session`, `alias`, `session_id` from `$CLAUDE_CODE_SESSION_ID`, `project`, `cwd`,
+   `date`, `tags`), the outcome in `x-conclude-it-outcome` (`concluded` / `shipped`),
+   `generated: { by: "conclude-it/<version>", at }` and `x-do-it-run` inside a do-it run.
+   A closed card has no `status` (OKF: absent = stable); OKF `status` is lifecycle only
+   (`draft` while a do-it stub is open). `index.md` gets one bullet under the card's
+   `# YYYY-MM` month (newest first); `log.md` gets `* **Session**: [title](link) — alias ·
+   outcome` under today's `## YYYY-MM-DD`.
+4. **A ledger still on the old `INDEX.md` table** (not yet converted) keeps getting its
+   table row and the helper prints a notice; convert it once (do-it migrate runs this):
+   `node "${CLAUDE_PLUGIN_ROOT}/skills/conclude-it/scripts/ledger.mjs" convert --dry-run --root <repo root>`,
+   then without `--dry-run`. It backfills `type` + `title` on every card, moves a non-OKF
+   `status` to `x-conclude-it-outcome` (other lines and the body byte-identical), and turns
+   the table into `index.md` + `log.md` without dropping a row. Idempotent; `--ledger <dir>`
+   converts the vault mirror tier. A new ledger starts as `index.md` + `log.md` directly.
+   `do-it migrate` touches `.agents/` only through its explicit `--ledger` step, which runs this convert (`node <plugin>/bin/conclude-it.mjs ledger convert --root <main checkout> [--dry-run]`, the file do-it finds through `DO_IT_CONCLUDE_CLI`, or `conclude-it` on PATH); every other migrate step leaves the ledger alone.
+
+The card lives in the PRIMARY repo's ledger if the session spanned several repos.
+The card is a pointer + outcome summary, NOT a second debrief.
+
+**Open cards (upgrade in place, never a second card).** A session that ran `/init-it`
+already has an open card (`status: open` before 2.4.0, `x-conclude-it-outcome: open` after
+the conversion) with `implementation: [..]`; a do-it run wrote a stub card at run start
+(`status: draft`, `x-conclude-it-outcome: open`, `x-do-it-run: <run id>`). The same
+`upgrade` command handles both (`--alias`/`--session` are used only when no open card exists):
+
+- Finds the open card by `session_id` (`$CLAUDE_CODE_SESSION_ID`), or by `x-do-it-run` when
+  `--do-it-run <id>` (or env `DO_IT_RUN_ID`) is given. Found: rewrites the same file
+  (outcome → `concluded`/`shipped`, `status` removed, `implementation` kept and extended, the
+  OKF keys added), replaces the same index bullet (or INDEX row), and sets `ended_at` for this
+  session in each implementation's `status.json` through build-it's
+  `status-write session end --by conclude-it`.
+- Not found: writes a new card; it adds `implementation:` only when `--implementation`,
+  `.do-it/build/state/implementation` (the legacy `.taskstate/implementation` in a checkout not
+  yet migrated) or the branch name names a folder under `docs/implementations/`, else leaves
+  it out. A legacy INDEX with no `Impl` column gets the legacy 7-cell row, as before.
+- A card without `implementation:` means "unknown", never an error. Outcome `open` means
   "not concluded". Never edit `status.json` by hand; a non-zero exit means nothing changed.
 
 **Closing an implementation (only when the session finished it).** Run before the upgrade
@@ -304,9 +322,9 @@ decide (wait, merge, or accept). Do not proceed to reaping.
 
 ## Step 3.5 — Finish-line gate (do-it runs; skip when there is no finish line)
 
-Resolve the do-it root: `DO_IT_HOME` if set; else in a linked git worktree
-`{main checkout}/.do-it` (main checkout = parent of `git rev-parse --git-common-dir`);
-else `{repo}/.do-it`. If `<root>/finish-line.json` does not exist, skip this step
+Resolve the do-it root: `conclude-paths.mjs home --repo <repo root>` prints it (`DO_IT_HOME`
+if set; else `{main checkout}/.do-it`, main checkout = parent of `git rev-parse --git-common-dir`;
+else `{repo}/.do-it`). If `<root>/finish-line.json` does not exist, skip this step
 (plain sessions have no finish line) and say so. If it exists, **refuse to close**
 (G-13) while any of these holds, naming each offender in the verdict:
 
@@ -320,8 +338,9 @@ unaccounted. Read-only: never edit `finish-line.json` to make the gate pass.
 Under a do-it run, the last act of the close is an atomic `it-result/1` for stage
 `conclude-it` (write a temp file in the same directory, then rename; never write
 `state.json`): `status` `ok` when closed, `blocked` when refused, with `verdicts`
-using only VERIFIED, IMPLEMENTED-NOT-VERIFIED or BLOCKED. Legacy `.taskstate/`
-paths are read as a resume fallback only, never created by this step.
+using only VERIFIED, IMPLEMENTED-NOT-VERIFIED or BLOCKED. Run state lives in
+`.do-it/build/state/` (`conclude-paths.mjs stage build --kind state`); a legacy `.taskstate/`
+is read only in a project not yet migrated, never created by this step.
 
 ## Step 4 — Reap idle subagents and the control plane
 
@@ -378,9 +397,10 @@ credential left behind is the one cleanup failure that is not cosmetic.
 **Ownership is proven, never globbed.** `rm /tmp/q*.js` deletes another session's
 file. Check dates/attribution; delete by exact name.
 
-**"Debris" ≠ "unreferenced".** Run-state and evidence files are frequently cited
-by the very ledger card written in Step 2.5 — deleting them dangles the pointer.
-Check before deleting.
+**"Debris" ≠ "unreferenced".** Run-state and evidence files (`.do-it/build/state/`,
+`.do-it/build/reports/`, `.do-it/review/state/` — `conclude-paths.mjs stage <stage> [--kind …]`
+prints the folder a project actually uses) are frequently cited by the very ledger card
+written in Step 2.5 — deleting them dangles the pointer. Check before deleting.
 
 ### 4. Report it
 
@@ -410,7 +430,9 @@ ask for a link:
    `python3 <this-skill-folder>/build-report.py <manifest.json> --open` renders
    deterministically (light/dark toggle, badge cards, "How to test" blocks,
    embedded `.md` reports as collapsed toggles). Manifest shape: the script's
-   docstring.
+   docstring. Embed paths may use either layout (`.do-it/build/reports/…` or the
+   folder a project not yet migrated still has); the script finds the file in both,
+   and an embedded report's OKF frontmatter is not rendered.
 3. **Content rules:** summary/gates table first; per-item cards with status
    badges (`ok`/`hold`/`open`/`act`); every card gets a **"How to test"** block
    with steps the USER can perform; RED/UNVERIFIED items get their own badge and
@@ -418,6 +440,23 @@ ask for a link:
 4. **Coordinator verifies + delivers:** non-zero exit / WARNING = broken report
    (fix manifest, rebuild). Open it in the browser, hand the user the path, and
    commit it with the closeout if it lives in a tracked docs tree.
+
+When the report is kept as Markdown instead (no Python, or the user asks for a `.md`
+next to the HTML), save it as `CONCLUDE_REPORT.md` in the same folder with the OKF
+frontmatter profile on line 1:
+
+```yaml
+---
+type: Conclude Report
+title: "Conclude report: <epic>"
+description: "<one sentence: what shipped and whether it is prod-verified>"
+tags: [conclude, <epic>]
+generated: { by: "conclude-it/<version>", at: "<ISO-8601 UTC>" }
+sources:
+  - { id: card, resource: <path of this session's ledger card> }
+x-do-it-run: <run id>        # only inside a do-it run
+---
+```
 
 Plain closes skip this step — the Step 6 verdict is enough.
 
@@ -452,7 +491,7 @@ Session: done-<name>   |   Repos: <list>
 - Contradictions swept: <N pages updated/deprecated> (supersession sweep)
 - Docs expiry (doc-it): <the debrief-doc-check lines: expired pages, or the [skip] line>
 - Backlog: <deferred notes + files> / none  ·  PM updated: <where> / n.a.
-- Ledger: <card + INDEX rows>  ·  Report: <CONCLUDE_REPORT.html path>
+- Ledger: <card + index.md/log.md entries>  ·  Report: <CONCLUDE_REPORT.html path>
 
 ## Open / unverified (if any)
 - <anything that did NOT reach green, with why>
