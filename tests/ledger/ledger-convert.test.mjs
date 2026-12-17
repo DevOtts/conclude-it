@@ -34,6 +34,7 @@ function mkProject({ gitRepo = false } = {}) {
   const hist = path.join(root, '.agents', 'history');
   fs.cpSync(FIXTURE, hist, { recursive: true });
   fs.writeFileSync(path.join(hist, 'beta', '2026-10-01--fix-crlf.md'), CRLF_CARD);
+  fs.writeFileSync(path.join(hist, 'gamma', ODD_NAME), '---\nsession: odd-name\nalias: gamma\ndate: 2026-09-26\nstatus: done\n---\nA card whose file name needs percent-encoding.\n');
   if (gitRepo) { git(root, 'init', '-q'); git(root, 'add', '-A'); git(root, 'commit', '-qm', 'fixture'); }
   return { root, hist };
 }
@@ -44,6 +45,8 @@ function snapshot(dir) {
 }
 const read = (p) => fs.readFileSync(p, 'utf8');
 const ROWS = 7;
+const ODD_NAME = '2026-09-26--a+b (draft), é.md';
+const ODD_LINK = 'gamma/2026-09-26--a%2Bb%20%28draft%29%2C%20%C3%A9.md';
 
 test('LC-CONV-01 --dry-run writes nothing (no lock, no temp, no folder) and reports the plan', () => {
   const { root, hist } = mkProject();
@@ -52,8 +55,8 @@ test('LC-CONV-01 --dry-run writes nothing (no lock, no temp, no folder) and repo
   assert.equal(r.code, 0, r.err);
   assert.deepEqual(snapshot(root), before);
   assert.match(r.out, new RegExp(`^ledger: ${hist.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'm'));
-  assert.match(r.out, /INDEX rows 7; cards without a row 4; rows whose card is missing 1/);
-  assert.match(r.out, /INDEX\.md -> index\.md \(11 bullet\(s\)/);
+  assert.match(r.out, /INDEX rows 7; cards without a row 5; rows whose card is missing 1/);
+  assert.match(r.out, /INDEX\.md -> index\.md \(12 bullet\(s\)/);
   assert.match(r.out, /warning: gamma\/2026-09-28--odd-type\.md: type is "Playbook"/);
   assert.match(r.out, /warning: gamma\/2026-09-27--both\.md: has both a non-OKF status and x-conclude-it-outcome/);
   assert.match(r.out, /skipped \(not a card\): notes\/scratch\.md/);
@@ -112,7 +115,8 @@ test('LC-CONV-02 apply: cards backfilled byte-preserving, INDEX.md -> index.md (
   assert.deepEqual(months, ['2026-11', '2026-10', '2026-09']);
   assert.match(idx, /^# Undated$/m, 'the undated card.md is listed, not dropped');
   const bullets = idx.split('\n').filter((l) => l.startsWith('* '));
-  assert.equal(bullets.length, ROWS + 4);
+  assert.equal(bullets.length, ROWS + 5);
+  assert.ok(bullets.includes(`* [odd-name](${ODD_LINK})`), 'a file name with + ( ) , space and non-ASCII is a parseable link');
   for (const link of ['alpha/2026-11-20--ship-widget.md', 'alpha/2026-11-02--plan-gadget.md', 'beta/2026-11-08--late-row.md', 'beta/2026-10-15--drain-backlog.md', 'beta/2026-10-01--fix-crlf.md', 'gamma/2026-09-27--both.md', 'gamma/2026-09-20--gone-card.md', 'beta/card.md', 'gamma/2026-09-30--already-ok.md', 'gamma/2026-09-29--stub.md', 'gamma/2026-09-28--odd-type.md']) {
     assert.equal(bullets.filter((b) => b.includes(`](${link})`)).length, 1, link);
   }
@@ -127,7 +131,7 @@ test('LC-CONV-02 apply: cards backfilled byte-preserving, INDEX.md -> index.md (
   assert.ok(!log.startsWith('---'));
   const days = [...log.matchAll(/^## (\d{4}-\d{2}-\d{2})$/gm)].map((m) => m[1]);
   assert.deepEqual(days, [...days].sort().reverse());
-  assert.equal(log.split('\n').filter((l) => l.startsWith('* **Session**: ')).length, ROWS + 3);
+  assert.equal(log.split('\n').filter((l) => l.startsWith('* **Session**: ')).length, ROWS + 4);
   assert.ok(log.includes('* **Session**: [ship-widget](alpha/2026-11-20--ship-widget.md) — alpha · shipped — 3 PRs merged #12 → abc1234'));
 });
 
@@ -139,6 +143,7 @@ test('LC-CONV-03 idempotent: a second convert writes nothing (bytes and mtimes)'
   assert.equal(r.code, 0, r.err);
   assert.match(r.out, /nothing to convert/);
   assert.deepEqual(snapshot(hist), once);
+  assert.equal(read(path.join(hist, 'index.md')).split('\n').filter((l) => l.includes(ODD_LINK)).length, 1);
   assert.equal(run(LEDGER, ['convert', '--dry-run', '--root', root], os.tmpdir()).code, 0);
   assert.deepEqual(snapshot(hist), once);
 });
@@ -147,7 +152,7 @@ test('LC-CONV-04 tracked INDEX.md: git mv through a temp name, git sees index.md
   const { root } = mkProject({ gitRepo: true });
   const r = run(LEDGER, ['convert', '--root', root], root);
   assert.equal(r.code, 0, r.err);
-  assert.match(r.out, /INDEX\.md -> index\.md \(11 entries, git mv\)/);
+  assert.match(r.out, /INDEX\.md -> index\.md \(12 entries, git mv\)/);
   const files = git(root, 'ls-files').split('\n');
   assert.ok(files.includes('.agents/history/index.md'), files.join(','));
   assert.ok(!files.includes('.agents/history/INDEX.md'));
@@ -161,7 +166,7 @@ test('LC-CONV-05 an interrupted rename (backup left, no index) is completed by t
   assert.equal(r.code, 0, r.err);
   const names = fs.readdirSync(hist);
   assert.ok(names.includes('index.md') && !names.includes('.INDEX.md.pre-convert') && !names.includes('INDEX.md'), names.join(','));
-  assert.equal(read(path.join(hist, 'index.md')).split('\n').filter((l) => l.startsWith('* ')).length, ROWS + 4);
+  assert.equal(read(path.join(hist, 'index.md')).split('\n').filter((l) => l.startsWith('* ')).length, ROWS + 5);
 });
 
 test('LC-CONV-06 the vault tier (--ledger DIR, flat root cards) and the module API (do-it migrate) convert the same way', () => {
@@ -295,4 +300,43 @@ test('LC-OKF-01 okf-lint: a converted ledger and a fresh helper-written ledger h
   const errors = (res.findings || res.results || []).filter((f) => f.level === 'error' || f.severity === 'error');
   assert.equal(r.status, 0, r.stdout);
   assert.deepEqual(errors, []);
+});
+
+test('LC-CARD-05 a stub with quoted values and nested blocks: found, closed, nested lines and unknown keys kept', () => {
+  const { root, hist } = mkProject();
+  assert.equal(run(LEDGER, ['convert', '--root', root], root).code, 0);
+  const stub = ['---', 'type: Session Card', 'title: "nested stub"', 'session: nested', 'alias: gamma', 'session_id: "sid-nested"', 'date: "2026-12-08"',
+    'status: "draft"', 'x-conclude-it-outcome: "open"', 'x-do-it-run: "run-nested-1"', 'generated:', '  by: "do-it/1.2.0"', '  at: "2026-12-08T10:00:00Z"',
+    'sources:', '  - { id: plan, resource: docs/plan.md }', '  - id: kickoff', '    resource: docs/kickoff.md', 'x-other-tool: keep me # with a comment', 'tags:', '  - do-it', '  - stub', '---', 'stub body', ''].join('\n');
+  fs.writeFileSync(path.join(hist, 'gamma', '2026-12-08--nested.md'), stub);
+  const r = run(CARD, ['upgrade', '--repo', root, '--session-id', 'unrelated', '--do-it-run', 'run-nested-1', '--status', 'shipped', '--body-file', body(root), '--summary', 'nested closed'], root);
+  assert.equal(r.code, 0, r.err);
+  assert.equal(fs.readdirSync(path.join(hist, 'gamma')).filter((f) => f.includes('nested')).length, 1, 'no second card');
+  const text = read(path.join(hist, 'gamma/2026-12-08--nested.md'));
+  assert.doesNotMatch(text, /^status:/m);
+  assert.match(text, /^x-conclude-it-outcome: shipped$/m);
+  assert.equal((text.match(/^x-conclude-it-outcome:/gm) || []).length, 1);
+  for (const l of ['sources:', '  - { id: plan, resource: docs/plan.md }', '  - id: kickoff', '    resource: docs/kickoff.md', 'x-other-tool: keep me # with a comment', 'tags:', '  - do-it', '  - stub', 'x-do-it-run: "run-nested-1"', 'session_id: "sid-nested"']) {
+    assert.ok(text.split('\n').includes(l), `kept: ${l}`);
+  }
+  assert.match(text, /^generated: \{ by: "conclude-it\/\d+\.\d+\.\d+", at: "[^"]+" \}$/m);
+  assert.doesNotMatch(text, /^ {2}by: "do-it/m, 'the old block-style generated is replaced whole, no stray nested lines');
+  assert.doesNotMatch(text, /^(by|at|id|resource):/m, 'no nested key promoted to the top level');
+  assert.match(text, /^description: "nested closed"$/m);
+  assert.match(text, /\n---\n\*\*Objective:\*\* close the run\.\n$/);
+  // with the quoted session_id the same session finds it too (re-run is refused: nothing open any more)
+  assert.equal(run(CARD, ['upgrade', '--repo', root, '--session-id', 'sid-nested', '--status', 'shipped', '--body-file', body(root)], root).code, 2);
+  if (process.env.OKF_LINT && fs.existsSync(process.env.OKF_LINT)) {
+    const l = spawnSync(process.execPath, [process.env.OKF_LINT, path.join(hist, 'gamma/2026-12-08--nested.md')], { encoding: 'utf8' });
+    assert.equal(l.status, 0, l.stdout + l.stderr);
+  }
+});
+
+test('LC-CARD-06 an open card found by a quoted session_id and a quoted "open" outcome', () => {
+  const { root, hist } = mkProject();
+  fs.writeFileSync(path.join(hist, 'alpha', '2026-12-09--q.md'), '---\ntype: Session Card\ntitle: "q"\nsession: q\nalias: alpha\nsession_id: "sid-q"\ndate: 2026-12-09\nx-conclude-it-outcome: "open"\n---\nq\n');
+  const r = run(CARD, ['upgrade', '--repo', root, '--session-id', 'sid-q', '--status', 'concluded', '--body-file', body(root)], root);
+  assert.equal(r.code, 0, r.err);
+  assert.match(r.out, /upgraded open card in place/);
+  assert.equal(fs.readdirSync(path.join(hist, 'alpha')).filter((f) => f.includes('--q')).length, 1);
 });

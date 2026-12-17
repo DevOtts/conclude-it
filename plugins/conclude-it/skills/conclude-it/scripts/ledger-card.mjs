@@ -22,7 +22,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { ledgerDir, stageDirActive } from '../../../lib/do-it-paths.mjs';
-import { CARD_TYPE, OUTCOME_KEY, OKF_STATUS, outcomeOf, yq, generatedBy, isoNow, upsertIndexBullet, addLogEntry, indexMode, exactNames, defaultIndexMeta } from './ledger.mjs';
+import { CARD_TYPE, OUTCOME_KEY, OKF_STATUS, outcomeOf, frontmatterView, yq, generatedBy, isoNow, upsertIndexBullet, addLogEntry, indexMode, exactNames, defaultIndexMeta } from './ledger.mjs';
 
 class Fail extends Error { constructor(m, code = 1) { super(m); this.exitCode = code; } }
 const BOOL = new Set([]);
@@ -266,7 +266,7 @@ export function deriveImplementations(root, notices = null, env = process.env) {
 // ---------- find the open card ----------
 // Open = outcome `open` (x-conclude-it-outcome, or the `status: open` of a card written before 2.4.0). A card matches
 // by session_id, or by x-do-it-run when the run id is known (a do-it stub card).
-const isOpen = (f) => outcomeOf(f) === 'open';
+const isOpen = (f) => outcomeOf({ status: unq(f.status), [OUTCOME_KEY]: unq(f[OUTCOME_KEY]) }) === 'open';
 function findOpen(hist, sid, runId) {
   const bySid = nonEmpty(sid) && sid !== 'unknown';
   if (!bySid && !nonEmpty(runId)) return null;
@@ -276,7 +276,7 @@ function findOpen(hist, sid, runId) {
     for (const f of fl) {
       const p = path.join(hist, d.name, f); let c;
       try { c = parseCard(fs.readFileSync(p, 'utf8')); } catch { continue; }
-      if (c.ok && isOpen(c.fields) && ((bySid && c.fields.session_id === sid) || (nonEmpty(runId) && unq(c.fields['x-do-it-run']) === runId))) return { path: p, alias: d.name, file: f, card: c };
+      if (c.ok && isOpen(c.fields) && ((bySid && unq(c.fields.session_id) === sid) || (nonEmpty(runId) && unq(c.fields['x-do-it-run']) === runId))) return { path: p, alias: d.name, file: f, card: c };
     }
   }
   return null;
@@ -314,6 +314,49 @@ function writeIndex(dir, e, warn) {
   return out;
 }
 
+// Rewrites an existing card: top-level key spans (a key line plus its indented / list continuation lines and any
+// stray line under it) are kept verbatim unless the key is in `set` (one new line) or `drop`. New keys go where the
+// profile puts them: type/title/description first, the outcome where status was, implementation after the outcome,
+// concluded_at before tags, generated and x-do-it-run last. The body is replaced; the file's line ending is kept and
+// a byte-order mark is dropped (OKF: the file starts with ---). Values are single lines (a newline cannot forge a key).
+function editCard(text, set, drop, body) {
+  const v = frontmatterView(text);
+  const eol = v.eol; const flat = (x) => String(x).replace(/[\r\n]+/g, ' ');
+  const line = (k) => `${k}: ${flat(set.get(k))}`;
+  const spans = []; let head = [];
+  if (v.fm) {
+    for (let i = 1; i < v.end; i++) {
+      const raw = v.lines[i].replace(/\r?\n$/, '');
+      const m = /^([A-Za-z_][A-Za-z0-9_-]*)\s*:/.exec(raw);
+      if (m) spans.push({ key: m[1], lines: [raw] });
+      else if (spans.length) spans[spans.length - 1].lines.push(raw);
+      else head.push(raw);
+    }
+  }
+  // A replaced or dropped key loses its own value lines (indented or `- ` items); a stray unindented line that only
+  // happened to sit under it is kept where it was.
+  const strays = (sp) => sp.lines.slice(1).filter((l) => l.trim() !== '' && !/^[\s-]/.test(l));
+  let out = spans.flatMap((sp) => {
+    if (drop.includes(sp.key)) { const r = strays(sp); return [{ key: `@${sp.key}`, lines: [] }, ...(r.length ? [{ key: '', lines: r }] : [])]; }
+    if (set.has(sp.key)) { const r = strays(sp); return [{ key: sp.key, lines: [line(sp.key)], src: sp }, ...(r.length ? [{ key: '', lines: r }] : [])]; }
+    return [{ ...sp, src: sp }];
+  });
+  // a duplicate key (hand-edited card) keeps only its first span once conclude-it owns the key
+  out = out.filter((x, i) => !set.has(x.key) || out.findIndex((y) => y.key === x.key) === i);
+  const has = (k) => out.some((x) => x.key === k);
+  const ins = (k, at) => { if (set.has(k) && !has(k)) out.splice(Math.max(0, Math.min(at, out.length)), 0, { key: k, lines: [line(k)] }); };
+  const idx = (k) => out.findIndex((x) => x.key === k);
+  { const at = out.findIndex((x) => x.key === '@status'); ins(OUTCOME_KEY, at >= 0 ? at : out.length); }
+  out = out.filter((x) => !x.key.startsWith('@'));
+  ins('implementation', idx(OUTCOME_KEY) + 1);
+  ins('concluded_at', idx('tags') >= 0 ? idx('tags') : out.length);
+  for (const k of ['type', 'title', 'description']) if (set.has(k) && !has(k)) { const after = ['type', 'title'].slice(0, ['type', 'title', 'description'].indexOf(k)).map(idx).filter((n) => n >= 0); ins(k, after.length ? Math.max(...after) + 1 : 0); }
+  ins('generated', out.length); ins('x-do-it-run', out.length);
+  const fm = ['---', ...head, ...out.flatMap((x) => x.lines), '---'];
+  const b = body.replace(/^\n+/, '').replace(/\s+$/, '');
+  return `${fm.join(eol)}${eol}${eol === '\r\n' ? b.replace(/\r?\n/g, '\r\n') : b}${eol}`;
+}
+
 // ---------- upgrade ----------
 export function upgrade(flags, env = process.env) {
   const out = []; const warn = [];
@@ -336,29 +379,25 @@ export function upgrade(flags, env = process.env) {
   withLockSync(path.join(hist, '.ledger.lock'), () => {
     const hit = findOpen(hist, sid, runId);
     let cardPath; let alias; let file; let fields; let order; let impl;
+    let hitText = null;
     if (hit) {
       ({ alias, file } = hit); cardPath = hit.path;
-      fields = { ...hit.card.fields }; order = [...hit.card.order];
-      const prev = parseList(fields.implementation) || [];
+      fields = { ...hit.card.fields };
+      const prev = parseList(unq(fields.implementation)) || [];
       impl = [...new Set([...prev, ...explicitImpl, ...derived])];
-      // OKF: the outcome moves to x-conclude-it-outcome; a closed card has no status (absent = stable). A do-it stub's
+      // Line-level edit of the open card (an /init-it card or a do-it stub): only the keys conclude-it owns change;
+      // every other top-level key keeps its lines, nested blocks (sources:, block-style generated:) included.
+      // OKF: the outcome is x-conclude-it-outcome; a closed card has no status (absent = stable). A do-it stub's
       // `status: draft` and an /init-it card's `status: open` both go; any other OKF status (deprecated) stays.
-      const at = order.indexOf('status');
-      if (fields.status != null && (!OKF_STATUS.has(fields.status) || fields.status === 'draft')) { delete fields.status; order = order.filter((k) => k !== 'status'); }
-      fields[OUTCOME_KEY] = status;
-      if (!order.includes(OUTCOME_KEY)) order.splice(at >= 0 ? Math.min(at, order.length) : order.length, 0, OUTCOME_KEY);
-      fields.implementation = yamlList(impl);
-      if (!order.includes('implementation')) order.splice(order.indexOf(OUTCOME_KEY) + 1, 0, 'implementation');
-      if (nonEmpty(flags.tags)) fields.tags = yamlList(parseList(flags.tags));
-      fields.concluded_at = isoNow();
-      if (!order.includes('concluded_at')) order.splice(order.indexOf('tags') >= 0 ? order.indexOf('tags') : order.length, 0, 'concluded_at');
-      // OKF profile on a card written before 2.4.0 (keys kept, the three OKF keys first).
-      if (!nonEmpty(fields.type)) fields.type = CARD_TYPE;
-      if (nonEmpty(flags.title) || !nonEmpty(fields.title)) fields.title = yq(nonEmpty(flags.title) ? flags.title : unq(fields.session) || file.replace(/\.md$/, ''));
-      if (summary && (nonEmpty(flags.summary) || !nonEmpty(fields.description))) fields.description = yq(summary);
-      order = [...['type', 'title', 'description'].filter((k) => fields[k] != null), ...order.filter((k) => !['type', 'title', 'description'].includes(k))];
-      fields.generated = gen; if (!order.includes('generated')) order.push('generated');
-      if (runId && !nonEmpty(fields['x-do-it-run'])) { fields['x-do-it-run'] = /^[A-Za-z0-9._:-]+$/.test(runId) ? runId : yq(runId); order.push('x-do-it-run'); }
+      const st = unq(fields.status);
+      const set = new Map([[OUTCOME_KEY, status], ['implementation', yamlList(impl)], ['concluded_at', isoNow()], ['generated', gen]]);
+      if (nonEmpty(flags.tags)) set.set('tags', yamlList(parseList(flags.tags)));
+      if (!nonEmpty(unq(fields.type))) set.set('type', CARD_TYPE);
+      if (nonEmpty(flags.title) || !nonEmpty(unq(fields.title))) set.set('title', yq(nonEmpty(flags.title) ? flags.title : unq(fields.session) || file.replace(/\.md$/, '')));
+      if (summary && (nonEmpty(flags.summary) || !nonEmpty(unq(fields.description)))) set.set('description', yq(summary));
+      if (runId && !nonEmpty(unq(fields['x-do-it-run']))) set.set('x-do-it-run', /^[A-Za-z0-9._:-]+$/.test(runId) ? runId : yq(runId));
+      const drop = st != null && (!OKF_STATUS.has(st) || st === 'draft') ? ['status'] : [];
+      hitText = { raw: fs.readFileSync(cardPath, 'utf8'), set, drop };
       out.push(`upgraded open card in place: ${path.relative(root, cardPath)}`);
     } else {
       for (const k of ['alias', 'session']) if (!nonEmpty(flags[k])) throw new Fail(`no open card for session ${sid}; --${k} is required to write a new card`, 2);
@@ -388,7 +427,8 @@ export function upgrade(flags, env = process.env) {
     // 0-done pointers (CARD-A section 5 step 4)
     let finalBody = body;
     for (const n of impl) { const d = implDir(root, n); if (d && d.done) { const rel = path.relative(root, d.dir); if (!finalBody.includes(rel)) finalBody = `${finalBody.replace(/\s+$/, '')}\n**Moved:** ${rel}\n`; } }
-    const cardText = renderCard(order, fields, finalBody);
+    const cardText = hitText ? editCard(hitText.raw, hitText.set, hitText.drop, finalBody) : renderCard(order, fields, finalBody);
+    if (hitText) { const f2 = parseCard(cardText).fields; fields = { ...fields, ...f2 }; }
     writeAtomicText(cardPath, cardText);
     const entry = { date: unq(fields.date) || date0, logDate: flags.date || new Date().toISOString().slice(0, 10), alias, file, project: unq(fields.project), impl: impl.length || hit ? impl.join(', ') : null, session: unq(fields.session), title: unq(fields.title), description: summary, status, tags: (parseList(fields.tags) || []).join(', ') };
     out.push(...writeIndex(hist, entry, warn));

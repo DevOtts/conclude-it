@@ -287,7 +287,8 @@ restatement of what the agent ran. RED and UNVERIFIED items get their own badges
 with the blocker named. A report that only shows the green half is a fake.
 
 (Outside Claude Code, where the machinery isn't installed, the same report is
-written as markdown with the same honest structure.)
+written as markdown with the same honest structure, starting with the OKF frontmatter
+profile: `type: Conclude Report`, `title`, `description`, `tags`, `generated`.)
 
 ## What's bundled
 
@@ -321,7 +322,7 @@ node <plugin>/skills/conclude-it/scripts/ledger.mjs convert --root <repo>       
 node <plugin>/skills/conclude-it/scripts/ledger.mjs convert --ledger <vault tier dir>  # the global mirror
 ```
 
-Every Markdown file conclude-it generates (ledger cards, `index.md`, CLOSEOUTs, debrief notes)
+Every Markdown file conclude-it generates (ledger cards, `index.md`, CLOSEOUTs, debrief notes, a Markdown conclude report)
 carries the OKF frontmatter profile (`type`, `title`, `description`, `tags`, `generated`;
 family keys as `x-conclude-it-*`; the ledger outcome is `x-conclude-it-outcome`).
 
