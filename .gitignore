@@ -3,3 +3,5 @@
 .agents/
 .build-it-reports/
 .fable-it-reports/
+.do-it/build/state/RUNLOCK
+.do-it/build/reports/

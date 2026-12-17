@@ -3,6 +3,53 @@
 All notable changes to conclude-it are documented here. This project adheres to
 [Semantic Versioning](https://semver.org/).
 
+## 2.4.0 — 2026-12-17
+
+Minor release: the do-it "one home" layout (do-it 1.2.0, one-home CONTRACT v1.0) and an OKF v0.3 session ledger.
+
+### Added
+- `plugins/conclude-it/lib/do-it-paths.mjs`: the do-it-paths resolver, vendored byte-identical from do-it
+  `core/paths/do-it-paths.mjs` (commit e83e1c5, module 1.0.0). Golden vectors and runner in `tests/paths/`;
+  a test pins the sha256 of all three files.
+- `scripts/ledger.mjs convert [--dry-run] [--root PROJECT | --ledger DIR] [--json]` (zero dependencies; also
+  `convert()` for do-it migrate). Backfills `type: Session Card` and `title` (first `# ` heading, else `session`,
+  else the file name) on every card; renames a non-OKF `status` to `x-conclude-it-outcome` in place (a plain value
+  YAML would reject or cut at ` #` is quoted whole); every other line and the body stay byte-identical, except a
+  byte-order mark before the opening `---`, which OKF does not allow. A card without frontmatter gets a two-key
+  block. The `INDEX.md` table becomes `index.md` (bundle-root frontmatter `okf_version: "0.3"`, one `# YYYY-MM`
+  section per month, newest first, one bullet per row, cards with no row listed too, undated ones under
+  `# Undated`) and `log.md` (`## YYYY-MM-DD`, newest first). `INDEX.md` -> `index.md` goes through a temp name
+  (`git mv` when tracked), and an interrupted rename is completed by the next run. Idempotent; `--dry-run` writes
+  nothing (no lock, no temp file). Reports cards whose frontmatter a YAML parser will reject (left as is).
+- `scripts/conclude-paths.mjs config|stage|ledger|home`: prints where conclude-it reads and writes in a project.
+- `ledger-card upgrade --do-it-run RUN_ID` (or env `DO_IT_RUN_ID`) finds a do-it run's stub card by
+  `x-do-it-run`; `--mirror DIR` writes the card and the index/log of the vault mirror tier; `--title`, `--outcome`.
+
+### Changed
+- Ledger cards follow the OKF profile: `type: Session Card`, `title`, `description` first, the existing keys
+  kept, the outcome in `x-conclude-it-outcome`, `generated: { by: "conclude-it/<version>", at }`, `x-do-it-run`
+  in a do-it run. A closed card has no `status` (absent = stable); closing a do-it stub drops its `status: draft`.
+  Open cards are found by `x-conclude-it-outcome: open` or the older `status: open`.
+- The ledger is `ledgerDir()` of `--repo` (`<main checkout>/.agents/history`; worktrees share it). Its index is
+  decided per folder: `index.md` present -> a bullet in its month plus a `log.md` entry; only an old `INDEX.md`
+  (exact name, so case-insensitive disks are handled) -> the table row as before plus a notice to convert;
+  neither -> a new `index.md` + `log.md`.
+- `.taskstate/implementation` is read through the resolver: `.do-it/build/state/implementation`, or the legacy
+  `.taskstate/` of a checkout not yet migrated (one notice per run, nothing created).
+- The setup file is `.do-it/conclude/config.md` (legacy `.conclude-it/config.md` until `do-it migrate`).
+- A CLOSEOUT.md that `archive-package` generates carries the OKF profile (`type: Archive Closeout`); hand-written
+  ones are not touched. Debrief notes the bundled session-debrief creates use `type: Debrief`.
+- `build-report.py`: an embed path resolves in either layout (old prefix <-> `.do-it/...`), and an embedded
+  report's OKF frontmatter is not rendered.
+- SKILL.md files, `references/ship-pipeline.md`, README ("Where files go") and `qa/dryrun-scenarios.md` name the
+  new paths.
+
+### Tests
+- `tests/ledger/` (anonymised fixture shaped like a real ledger: unsorted rows, an escaped pipe, a short and an
+  overflowing row, a row without a card, cards without rows or frontmatter, CRLF + BOM, a stub, a foreign type),
+  `tests/paths/` (vectors, sha256 pin, legacy fallback, build-report paths, grep gate for old prefixes).
+  `OKF_LINT=<do-it>/scripts/okf-lint.mjs` runs do-it's okf-lint on the generated ledger (skipped otherwise).
+
 ## 2.3.1 — 2026-12-17
 
 Patch release. The helper skills are now also hidden from the `/` menu while the do-it conductor is installed.

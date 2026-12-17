@@ -1,13 +1,19 @@
 #!/usr/bin/env node
-// ledger-card.mjs - conclude-it Step 2.5 helper: upgrade an /init-it open card in place, or write the card
-// as before; set ended_at and close an implementation through build-it's status-write (never by hand).
+// ledger-card.mjs - conclude-it Step 2.5 helper: upgrade an open card (an /init-it card or a do-it run's stub card)
+// in place, or write a new OKF Session Card; keep the ledger's index.md/log.md (or a not-yet-converted INDEX.md
+// table) current; set ended_at and close an implementation through build-it's status-write (never by hand).
+// The ledger is ledgerDir() of --repo (<main checkout>/.agents/history); build state is read through the do-it-paths
+// resolver (.do-it/build/state, or the legacy .taskstate of an un-migrated checkout).
 // Zero dependencies, Node 18+. No network, no model calls.
 // Exit codes: 0 ok | 1 refused (close pre-check or status-write refusal) | 2 usage | 4 status-write not found
 // Authored by DevOtts (https://github.com/DevOtts).
 //
 //   ledger-card upgrade --repo R --status concluded|shipped --body-file F [--session-id ID] [--alias A]
 //                       [--session NAME] [--project P] [--date YYYY-MM-DD] [--cwd C] [--tags a,b]
-//                       [--summary TEXT] [--implementation a,b]
+//                       [--summary TEXT] [--title TEXT] [--implementation a,b] [--do-it-run RUN_ID] [--mirror DIR]
+//                       --status is the family outcome (written to x-conclude-it-outcome; --outcome is an alias).
+//                       --do-it-run (or env DO_IT_RUN_ID) also finds a do-it stub card by its x-do-it-run.
+//                       --mirror DIR copies the card into a second ledger (the vault tier) and updates its index too.
 //   ledger-card close   --repo R (--impl NAME | --dir PKG_DIR) [--owner-note TEXT]
 //                       a package already in 0-done/ is closed in place; a frozen board not yet moved (PARTIAL_FAILED) is moved
 import fs from 'node:fs';
@@ -15,6 +21,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { ledgerDir, stageDirActive } from '../../../lib/do-it-paths.mjs';
+import { CARD_TYPE, OUTCOME_KEY, OKF_STATUS, outcomeOf, yq, generatedBy, isoNow, upsertIndexBullet, addLogEntry, indexMode, exactNames, defaultIndexMeta } from './ledger.mjs';
 
 class Fail extends Error { constructor(m, code = 1) { super(m); this.exitCode = code; } }
 const BOOL = new Set([]);
@@ -231,14 +239,18 @@ export function resolveStatusWrite(env = process.env) {
 }
 const writer = (w, args, cwd) => spawnSync(process.execPath, [w, ...args], { encoding: 'utf8', cwd });
 
-// ---------- implementation derivation (no git command: reads .git/HEAD and .taskstate) ----------
-export function deriveImplementations(root) {
+// ---------- implementation derivation (no git command: reads .git/HEAD and the build state folder) ----------
+// The build state folder comes from the do-it-paths resolver: .do-it/build/state, or the legacy .taskstate of a
+// checkout that was not migrated (one notice per run through `notices`).
+export function deriveImplementations(root, notices = null, env = process.env) {
   const base = implsDirOf(root); if (!base) return [];
   const names = new Set();
   for (const sub of ['', '0-done']) { try { for (const e of fs.readdirSync(path.join(base, sub), { withFileTypes: true })) if (e.isDirectory() && !e.name.startsWith('.') && e.name !== '0-done' && e.name !== '1-backlog') names.add(e.name); } catch { /* none */ } }
   const out = new Set();
   try {
-    const t = fs.readFileSync(path.join(root, '.taskstate', 'implementation'), 'utf8');
+    const st = stageDirActive('build', { kind: 'state', project: root, cwd: root, env });
+    const t = fs.readFileSync(path.join(st.dir, 'implementation'), 'utf8');
+    if (st.legacy && notices && !notices.some((n) => n.startsWith('legacy folder'))) notices.push(`legacy folder ${st.dir} in use — run do-it migrate`);
     for (const n of parseList(t.trim()) || []) if (names.has(n)) out.add(n);
   } catch { /* absent */ }
   try {
@@ -252,15 +264,19 @@ export function deriveImplementations(root) {
 }
 
 // ---------- find the open card ----------
-function findOpen(hist, sid) {
-  if (!nonEmpty(sid) || sid === 'unknown') return null;
+// Open = outcome `open` (x-conclude-it-outcome, or the `status: open` of a card written before 2.4.0). A card matches
+// by session_id, or by x-do-it-run when the run id is known (a do-it stub card).
+const isOpen = (f) => outcomeOf(f) === 'open';
+function findOpen(hist, sid, runId) {
+  const bySid = nonEmpty(sid) && sid !== 'unknown';
+  if (!bySid && !nonEmpty(runId)) return null;
   let dirs = []; try { dirs = fs.readdirSync(hist, { withFileTypes: true }).filter((d) => d.isDirectory() && !d.name.startsWith('.')); } catch { return null; }
   for (const d of dirs) {
     let fl = []; try { fl = fs.readdirSync(path.join(hist, d.name)).filter((f) => f.endsWith('.md')); } catch { continue; }
     for (const f of fl) {
       const p = path.join(hist, d.name, f); let c;
       try { c = parseCard(fs.readFileSync(p, 'utf8')); } catch { continue; }
-      if (c.ok && c.fields.status === 'open' && c.fields.session_id === sid) return { path: p, alias: d.name, file: f, card: c };
+      if (c.ok && isOpen(c.fields) && ((bySid && c.fields.session_id === sid) || (nonEmpty(runId) && unq(c.fields['x-do-it-run']) === runId))) return { path: p, alias: d.name, file: f, card: c };
     }
   }
   return null;
@@ -272,35 +288,77 @@ function renderCard(order, fields, body) {
   return `${head.join('\n')}\n${body.replace(/^\n+/, '').replace(/\s+$/, '')}\n`;
 }
 
+const unq = (v) => { if (v == null) return null; const t = String(v).trim(); if (/^".*"$/.test(t)) { try { return JSON.parse(t); } catch { return t.slice(1, -1); } } return /^'.*'$/.test(t) ? t.slice(1, -1).replace(/''/g, "'") : t; };
+// One ledger's index, decided per folder like a stage folder (CONTRACT 5): index.md present -> OKF bullet + log.md
+// entry; only a legacy INDEX.md (exact name: a case-insensitive disk also answers to index.md) -> the table row, as
+// before, plus a notice; neither -> a new OKF index.md + log.md.
+function writeIndex(dir, e, warn) {
+  const out = []; const link = `${e.alias}/${e.file}`;
+  const mode = indexMode(dir);
+  if (mode === 'legacy') {
+    const idxFile = path.join(dir, 'INDEX.md');
+    const u = upsertIndex(fs.readFileSync(idxFile, 'utf8'), { date: e.date, alias: e.alias, project: e.project, impl: e.impl, session: e.session, link, status: e.status, tags: e.tags, summary: e.description });
+    writeAtomicText(idxFile, u.text);
+    out.push(u.replaced ? 'INDEX row updated in place' : 'INDEX row added');
+    warn.push(`notice: legacy INDEX.md in use in ${dir} — convert it once with ledger.mjs convert (do-it migrate runs it)`);
+    return out;
+  }
+  const idxFile = path.join(dir, 'index.md'); const logFile = path.join(dir, 'log.md');
+  const has = exactNames(dir);
+  const it = has.has('index.md') ? fs.readFileSync(idxFile, 'utf8') : null;
+  const lt = has.has('log.md') ? fs.readFileSync(logFile, 'utf8') : null;
+  const ni = upsertIndexBullet(it, { date: e.date, title: e.title || e.session, link, description: e.description }, defaultIndexMeta(e.project));
+  if (ni !== it) { writeAtomicText(idxFile, ni); out.push(it == null ? 'index.md created' : 'index.md bullet written'); }
+  const nl = addLogEntry(lt, { date: e.logDate, title: e.title || e.session, link, alias: e.alias, outcome: e.status });
+  if (nl !== lt) { writeAtomicText(logFile, nl); out.push('log.md entry added'); }
+  return out;
+}
+
 // ---------- upgrade ----------
 export function upgrade(flags, env = process.env) {
   const out = []; const warn = [];
   const root = path.resolve(flags.repo || process.cwd());
-  const status = flags.status;
+  const status = nonEmpty(flags.outcome) ? flags.outcome : flags.status; // the family outcome (x-conclude-it-outcome)
   if (!['concluded', 'shipped'].includes(status)) throw new Fail('--status must be concluded or shipped', 2);
   if (!nonEmpty(flags['body-file'])) throw new Fail('--body-file <card body markdown> is required', 2);
   let body; try { body = fs.readFileSync(flags['body-file'], 'utf8'); } catch (e) { throw new Fail(`cannot read --body-file: ${e.message}`, 2); }
   const sid = nonEmpty(flags['session-id']) ? flags['session-id'] : (nonEmpty(env.CLAUDE_CODE_SESSION_ID) ? env.CLAUDE_CODE_SESSION_ID : 'unknown');
-  const hist = path.join(root, '.agents', 'history');
+  const runId = nonEmpty(flags['do-it-run']) ? flags['do-it-run'] : (nonEmpty(env.DO_IT_RUN_ID) ? env.DO_IT_RUN_ID : null);
+  if (runId && /[\r\n]/.test(runId)) throw new Fail('unsafe --do-it-run', 2);
+  const hist = ledgerDir({ project: root, cwd: root, env });
   const explicitImpl = nonEmpty(flags.implementation) ? parseList(flags.implementation) : [];
-  const derived = deriveImplementations(root);
+  const derived = deriveImplementations(root, warn, env);
   const date0 = flags.date || new Date().toISOString().slice(0, 10);
+  const summary = (nonEmpty(flags.summary) ? flags.summary : (body.split('\n').find((l) => l.trim()) || '').replace(/\*\*[^*]+:\*\*\s*/, '').slice(0, 160)).replace(/[\r\n]+/g, ' ').trim();
+  const gen = `{ by: ${yq(generatedBy())}, at: ${yq(isoNow())} }`;
   let result;
   fs.mkdirSync(hist, { recursive: true });
   withLockSync(path.join(hist, '.ledger.lock'), () => {
-    const hit = findOpen(hist, sid);
+    const hit = findOpen(hist, sid, runId);
     let cardPath; let alias; let file; let fields; let order; let impl;
     if (hit) {
       ({ alias, file } = hit); cardPath = hit.path;
       fields = { ...hit.card.fields }; order = [...hit.card.order];
       const prev = parseList(fields.implementation) || [];
       impl = [...new Set([...prev, ...explicitImpl, ...derived])];
-      fields.status = status;
+      // OKF: the outcome moves to x-conclude-it-outcome; a closed card has no status (absent = stable). A do-it stub's
+      // `status: draft` and an /init-it card's `status: open` both go; any other OKF status (deprecated) stays.
+      const at = order.indexOf('status');
+      if (fields.status != null && (!OKF_STATUS.has(fields.status) || fields.status === 'draft')) { delete fields.status; order = order.filter((k) => k !== 'status'); }
+      fields[OUTCOME_KEY] = status;
+      if (!order.includes(OUTCOME_KEY)) order.splice(at >= 0 ? Math.min(at, order.length) : order.length, 0, OUTCOME_KEY);
       fields.implementation = yamlList(impl);
-      if (!order.includes('implementation')) order.splice(order.indexOf('status') + 1, 0, 'implementation');
+      if (!order.includes('implementation')) order.splice(order.indexOf(OUTCOME_KEY) + 1, 0, 'implementation');
       if (nonEmpty(flags.tags)) fields.tags = yamlList(parseList(flags.tags));
-      fields.concluded_at = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
+      fields.concluded_at = isoNow();
       if (!order.includes('concluded_at')) order.splice(order.indexOf('tags') >= 0 ? order.indexOf('tags') : order.length, 0, 'concluded_at');
+      // OKF profile on a card written before 2.4.0 (keys kept, the three OKF keys first).
+      if (!nonEmpty(fields.type)) fields.type = CARD_TYPE;
+      if (nonEmpty(flags.title) || !nonEmpty(fields.title)) fields.title = yq(nonEmpty(flags.title) ? flags.title : unq(fields.session) || file.replace(/\.md$/, ''));
+      if (summary && (nonEmpty(flags.summary) || !nonEmpty(fields.description))) fields.description = yq(summary);
+      order = [...['type', 'title', 'description'].filter((k) => fields[k] != null), ...order.filter((k) => !['type', 'title', 'description'].includes(k))];
+      fields.generated = gen; if (!order.includes('generated')) order.push('generated');
+      if (runId && !nonEmpty(fields['x-do-it-run'])) { fields['x-do-it-run'] = /^[A-Za-z0-9._:-]+$/.test(runId) ? runId : yq(runId); order.push('x-do-it-run'); }
       out.push(`upgraded open card in place: ${path.relative(root, cardPath)}`);
     } else {
       for (const k of ['alias', 'session']) if (!nonEmpty(flags[k])) throw new Fail(`no open card for session ${sid}; --${k} is required to write a new card`, 2);
@@ -312,35 +370,40 @@ export function upgrade(flags, env = process.env) {
       for (let n = 2; ; n++) {
         let other = null; try { other = parseCard(fs.readFileSync(path.join(hist, alias, file), 'utf8')); } catch { break; }
         if (sid !== 'unknown' && other.fields.session_id === sid) break;
-        if (sid === 'unknown' && other.fields.session_id === 'unknown' && other.fields.status === 'open') break; // init-it's unknown-id open card
+        if (sid === 'unknown' && other.fields.session_id === 'unknown' && isOpen(other.fields)) break; // init-it's unknown-id open card
 
         file = `${stem}-${n}.md`;
       }
       cardPath = path.join(hist, alias, file);
       impl = [...new Set([...explicitImpl, ...derived])];
-      order = ['session', 'alias', 'session_id', 'project', 'cwd', 'date', 'status'];
-      fields = { session: flags.session, alias, session_id: sid, project: flags.project || path.basename(root), cwd: flags.cwd || process.cwd(), date: date0, status };
+      order = ['type', 'title', 'description', 'session', 'alias', 'session_id', 'project', 'cwd', 'date', OUTCOME_KEY];
+      fields = { type: CARD_TYPE, title: yq(nonEmpty(flags.title) ? flags.title : flags.session), description: yq(summary), session: flags.session, alias, session_id: sid, project: flags.project || path.basename(root), cwd: flags.cwd || process.cwd(), date: date0, [OUTCOME_KEY]: status };
       if (impl.length) { order.push('implementation'); fields.implementation = yamlList(impl); } // only when derivable
       order.push('tags'); fields.tags = yamlList(parseList(flags.tags || '') || []);
+      order.push('generated'); fields.generated = gen;
+      if (runId) { order.push('x-do-it-run'); fields['x-do-it-run'] = /^[A-Za-z0-9._:-]+$/.test(runId) ? runId : yq(runId); }
       fs.mkdirSync(path.dirname(cardPath), { recursive: true });
       out.push(`wrote card: ${path.relative(root, cardPath)}`);
     }
     // 0-done pointers (CARD-A section 5 step 4)
     let finalBody = body;
     for (const n of impl) { const d = implDir(root, n); if (d && d.done) { const rel = path.relative(root, d.dir); if (!finalBody.includes(rel)) finalBody = `${finalBody.replace(/\s+$/, '')}\n**Moved:** ${rel}\n`; } }
-    writeAtomicText(cardPath, renderCard(order, fields, finalBody));
-    const idxFile = path.join(hist, 'INDEX.md');
-    let text = null; try { text = fs.readFileSync(idxFile, 'utf8'); } catch { /* new */ }
-    const link = `${alias}/${file}`;
-    const summary = nonEmpty(flags.summary) ? flags.summary : (body.split('\n').find((l) => l.trim()) || '').replace(/\*\*[^*]+:\*\*\s*/, '').slice(0, 160);
-    const u = upsertIndex(text, {
-      date: fields.date, alias, project: fields.project, impl: impl.length || hit ? impl.join(', ') : null, session: fields.session, link,
-      status, tags: (parseList(fields.tags) || []).join(', '), summary,
-    });
-    writeAtomicText(idxFile, u.text);
-    out.push(u.replaced ? 'INDEX row updated in place' : 'INDEX row added');
-    result = { cardPath, impl, sid };
+    const cardText = renderCard(order, fields, finalBody);
+    writeAtomicText(cardPath, cardText);
+    const entry = { date: unq(fields.date) || date0, logDate: flags.date || new Date().toISOString().slice(0, 10), alias, file, project: unq(fields.project), impl: impl.length || hit ? impl.join(', ') : null, session: unq(fields.session), title: unq(fields.title), description: summary, status, tags: (parseList(fields.tags) || []).join(', ') };
+    out.push(...writeIndex(hist, entry, warn));
+    result = { cardPath, impl, sid, cardText, entry };
   });
+  // The vault mirror tier (when the setup declares one): same card, same index rules, its own lock.
+  if (nonEmpty(flags.mirror)) {
+    const m = path.resolve(flags.mirror);
+    fs.mkdirSync(path.join(m, result.entry.alias), { recursive: true });
+    withLockSync(path.join(m, '.ledger.lock'), () => {
+      const dest = path.join(m, result.entry.alias, result.entry.file);
+      writeAtomicText(dest, result.cardText);
+      out.push(`mirrored card: ${dest}`, ...writeIndex(m, result.entry, warn).map((l) => `mirror: ${l}`));
+    });
+  }
   // ended_at (CARD-A section 5 step 3), through the writer only
   if (result.sid === 'unknown') warn.push('warning: session id unknown; ended_at not set in any status.json');
   else {
