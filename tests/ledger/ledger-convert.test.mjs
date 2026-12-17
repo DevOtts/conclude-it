@@ -1,4 +1,4 @@
-// conclude-it 2.4.0 ledger (do-it one-home CONTRACT section 8): `ledger convert` on an anonymised fixture shaped like
+// conclude-it 2.4.0+ ledger (do-it one-home CONTRACT section 8): `ledger convert` on an anonymised fixture shaped like
 // a real ledger (INDEX table Date | Alias | Project | Session | Status | Tags | Summary, cards with
 // session/alias/session_id/project/cwd/date/status/tags), plus ledger-card on a converted ledger, stub cards, the
 // vault mirror, and the build-state legacy fallback. Authored by DevOtts (https://github.com/DevOtts).
@@ -55,7 +55,7 @@ test('LC-CONV-01 --dry-run writes nothing (no lock, no temp, no folder) and repo
   assert.equal(r.code, 0, r.err);
   assert.deepEqual(snapshot(root), before);
   assert.match(r.out, new RegExp(`^ledger: ${hist.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'm'));
-  assert.match(r.out, /INDEX rows 7; cards without a row 5; rows whose card is missing 1/);
+  assert.match(r.out, /INDEX rows 7; list rows 0; cards without a row 5; rows whose card is missing 1; duplicate rows merged 0/);
   assert.match(r.out, /INDEX\.md -> index\.md \(12 bullet\(s\)/);
   assert.match(r.out, /warning: gamma\/2026-09-28--odd-type\.md: type is "Playbook"/);
   assert.match(r.out, /warning: gamma\/2026-09-27--both\.md: has both a non-OKF status and x-conclude-it-outcome/);

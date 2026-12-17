@@ -254,8 +254,10 @@ node "$L" upgrade --repo <repo root> --status concluded|shipped --body-file <bod
    `node "${CLAUDE_PLUGIN_ROOT}/skills/conclude-it/scripts/ledger.mjs" convert --dry-run --root <repo root>`,
    then without `--dry-run`. It backfills `type` + `title` on every card, moves a non-OKF
    `status` to `x-conclude-it-outcome` (other lines and the body byte-identical), and turns
-   the table into `index.md` + `log.md` without dropping a row. Idempotent; `--ledger <dir>`
-   converts the vault mirror tier. A new ledger starts as `index.md` + `log.md` directly.
+   the table (or list: `- YYYY-MM-DD · [name](alias/file.md) — summary`) into `index.md` + `log.md`,
+   one bullet per card, links relative to the ledger folder; a row whose card is missing is kept and
+   reported. Idempotent; `--ledger <dir>` converts the vault mirror tier. An `index.md` that 2.4.0
+   wrote with prefixed links, doubled cards or list items in Notes/description: `convert --repair`. A new ledger starts as `index.md` + `log.md` directly.
    `do-it migrate` touches `.agents/` only through its explicit `--ledger` step, which runs this convert (`node <plugin>/bin/conclude-it.mjs ledger convert --root <main checkout> [--dry-run]`, the file do-it finds through `DO_IT_CONCLUDE_CLI`, or `conclude-it` on PATH); every other migrate step leaves the ledger alone.
 
 The card lives in the PRIMARY repo's ledger if the session spanned several repos.
